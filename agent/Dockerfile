@@ -5,6 +5,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY kjs_agent ./kjs_agent
+# /data must belong to the agent user, or SQLite can't create its state file there.
+RUN mkdir -p /data && chown agent:agent /data
 
 USER agent
 VOLUME ["/data"]
