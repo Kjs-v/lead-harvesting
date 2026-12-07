@@ -1,0 +1,32 @@
+# Internal web server for the Leads pages. Plain HTTP on port 80 inside the container,
+# published only on 127.0.0.1:8082. The server's own Nginx handles HTTPS in front of it.
+{
+	auto_https off
+	admin off
+}
+
+:80 {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# Dashboard API. The agent's private API (/internal/*) and FastAPI's /docs are deliberately not passed through.
+	handle /api/* {
+		request_body {
+			max_size 2MB
+		}
+		reverse_proxy backend:8000
+	}
+
+	# Leads pages (built React app)
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

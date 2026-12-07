@@ -1,0 +1,205 @@
+import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { E2E } from "../playwright.config";
+
+async function login(page: Page, token = E2E.token) {
+  await page.goto("/");
+  await page.getByLabel("Admin token").fill(token);
+  await page.getByRole("button", { name: "Open" }).click();
+}
+const row = (page: Page, name: string) => page.locator(".ld-table tbody tr", { hasText: name });
+const drawer = (page: Page) => page.getByRole("dialog", { name: "Lead details" });
+
+test.describe("login", () => {
+  test("wrong token goes back to login with a message; right token opens Leads", async ({ page }) => {
+    await login(page, "wrong-token");
+    await expect(page.getByText("That token was not accepted")).toBeVisible();
+    await expect(page.getByLabel("Admin token")).toBeVisible();
+
+    await page.getByLabel("Admin token").fill(E2E.token);
+    await page.getByRole("button", { name: "Open" }).click();
+    await expect(page.getByRole("heading", { name: "Leads", exact: true })).toBeVisible();
+    await expect(page.getByText("That token was not accepted")).toHaveCount(0);
+  });
+
+  test("sign out returns to the login screen", async ({ page }) => {
+    await login(page);
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByLabel("Admin token")).toBeVisible();
+  });
+
+  test("page does not go blank when browser storage is blocked", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "sessionStorage", { get() { throw new DOMException("blocked", "SecurityError"); } });
+    });
+    await login(page);
+    await expect(page.getByRole("heading", { name: "KJS Leads", exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("lead lists", () => {
+  test("agent shows online and each list holds the right leads", async ({ page }) => {
+    await login(page);
+    await expect(page.getByText("Agent online")).toBeVisible();
+
+    await expect(row(page, "Accra Sweets Importers")).toBeVisible(); // Active demand is the first tab
+    await page.getByRole("tab", { name: /Prospects/ }).click();
+    await expect(row(page, "Lagos Foods Distribution Ltd")).toBeVisible();
+    await expect(row(page, "Kumasi Mart")).toHaveCount(0);
+    await page.getByRole("tab", { name: /Needs contact/ }).click();
+    await expect(row(page, "Kumasi Mart")).toBeVisible();
+    await page.getByRole("tab", { name: "Review queue" }).click();
+    await expect(page.getByRole("heading", { name: "Review queue" })).toBeVisible();
+  });
+
+  test("search shows only the newest search, even when an older answer arrives late", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: /Prospects/ }).click();
+    await expect(row(page, "Lagos Foods Distribution Ltd")).toBeVisible();
+
+    // Make the answer for "zzz" (no matches) slow, so it arrives after the answer for "Lagos".
+    await page.route(/\/api\/leads\?.*q=zzz/, async (route) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      await route.continue();
+    });
+    const search = page.getByPlaceholder("Company, email, product…");
+    await search.fill("zzz");
+    await page.waitForTimeout(400); // let the slow request start
+    await search.fill("Lagos");
+    await page.waitForTimeout(2000); // the slow "zzz" answer has now arrived
+    await expect(row(page, "Lagos Foods Distribution Ltd")).toBeVisible();
+    await expect(page.getByText("No leads here yet")).toHaveCount(0);
+  });
+
+  test("CSV export downloads a file with the leads", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: /Prospects/ }).click();
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Export to Excel (CSV)" }).click(),
+    ]);
+    expect(download.suggestedFilename()).toMatch(/^kjs-leads-\d{4}-\d\d-\d\d\.csv$/);
+    expect(readFileSync(await download.path(), "utf-8")).toContain("Lagos Foods Distribution Ltd");
+  });
+});
+
+test.describe("lead details", () => {
+  test("contacts, WhatsApp link, and notes", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: /Prospects/ }).click();
+    await row(page, "Lagos Foods Distribution Ltd").click();
+    const d = drawer(page);
+    await expect(d.getByRole("heading", { name: "Lagos Foods Distribution Ltd" })).toBeVisible();
+    await expect(d.getByRole("link", { name: "sales@lagosfoods-e2e.ng" })).toBeVisible();
+    await expect(d.getByRole("link", { name: "WhatsApp" })).toHaveAttribute("href", /^https:\/\/wa\.me\/2348157794433\?text=/);
+
+    await d.getByPlaceholder(/Add a note/).fill("Called, asked for price list");
+    await d.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(d.getByText("Called, asked for price list")).toBeVisible();
+    await expect(d.getByPlaceholder(/Add a note/)).toHaveValue("");
+
+    await page.keyboard.press("Escape");
+    await expect(d).toHaveCount(0);
+  });
+
+  test("a note that fails to save is kept in the box", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: /Prospects/ }).click();
+    await row(page, "Lagos Foods Distribution Ltd").click();
+    const d = drawer(page);
+    await page.route(/\/activities$/, (route) => route.fulfill({ status: 500, contentType: "application/json", body: "null" }));
+    await d.getByPlaceholder(/Add a note/).fill("Important call notes");
+    await d.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(d.getByText("Request failed (500)")).toBeVisible();
+    await expect(d.getByPlaceholder(/Add a note/)).toHaveValue("Important call notes");
+  });
+
+  test("follow-up date keeps its time (India time zone)", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: /Prospects/ }).click();
+    await row(page, "Lagos Foods Distribution Ltd").click();
+    const field = drawer(page).getByLabel("Follow-up");
+    await field.fill("2026-12-10T15:30");
+    const saved = page.waitForResponse((r) => r.request().method() === "PATCH" && r.ok());
+    await field.blur();
+    await saved;
+
+    // Click in and out again several times: nothing should change or be saved.
+    let patches = 0;
+    page.on("request", (r) => { if (r.method() === "PATCH") patches++; });
+    for (let i = 0; i < 3; i++) { await field.focus(); await field.blur(); }
+    await expect(field).toHaveValue("2026-12-10T15:30");
+
+    await page.keyboard.press("Escape");
+    await row(page, "Lagos Foods Distribution Ltd").click();
+    await expect(drawer(page).getByLabel("Follow-up")).toHaveValue("2026-12-10T15:30");
+    expect(patches).toBe(0);
+  });
+});
+
+test.describe("search tasks", () => {
+  test("lists can hold several items; editing switches tasks; delete works", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: "Search tasks" }).click();
+
+    await page.getByRole("button", { name: "New task" }).click();
+    await page.getByLabel("Name").fill("E2E wafer buyers");
+    const products = page.getByLabel("Products (comma separated)");
+    await products.pressSequentially("wafers, biscuits, chocolate");
+    await expect(products).toHaveValue("wafers, biscuits, chocolate");
+    await page.getByLabel("Countries (2-letter codes)").pressSequentially("ng, gh");
+    await page.getByLabel("Enabled").uncheck(); // so the agent never runs it
+    await page.getByRole("button", { name: "Save" }).click();
+
+    const card = page.locator(".ld-card", { hasText: "E2E wafer buyers" });
+    await expect(card).toContainText("wafers, biscuits, chocolate · NG, GH");
+    await expect(card).toContainText("Paused");
+
+    // Edit, then switch to New task: the form must be empty, not still showing the first task.
+    await card.getByRole("button", { name: "Edit" }).click();
+    await expect(page.getByLabel("Name")).toHaveValue("E2E wafer buyers");
+    await page.getByRole("button", { name: "New task" }).click();
+    await expect(page.getByLabel("Name")).toHaveValue("");
+    await expect(page.getByRole("heading", { name: "New search task" })).toBeVisible();
+    await page.getByRole("button", { name: "Cancel" }).click();
+
+    await card.getByRole("button", { name: "Delete" }).click();
+    await expect(card).toHaveCount(0);
+  });
+
+  test("directory URLs box accepts several lines", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: "Search tasks" }).click();
+    await page.getByRole("button", { name: "New task" }).click();
+    await page.getByRole("checkbox", { name: /Directory pages/ }).check();
+    const urls = page.getByLabel("Directory page URLs (one per line)");
+    await urls.pressSequentially("https://a.example/list.pdf");
+    await urls.press("Enter");
+    await urls.pressSequentially("https://b.example/members");
+    await expect(urls).toHaveValue("https://a.example/list.pdf\nhttps://b.example/members");
+  });
+});
+
+test.describe("block list and reports", () => {
+  test("add and remove a competitor", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: "Block list" }).click();
+    await page.locator("select").first().selectOption("competitor");
+    await page.getByPlaceholder("Company name or website").fill("E2E Competitor Foods");
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    const r = page.locator("tr", { hasText: "E2E Competitor Foods" });
+    await expect(r).toContainText("Competitor");
+    await r.getByRole("button", { name: "Remove" }).click();
+    await expect(r).toHaveCount(0);
+  });
+
+  test("reports count the leads", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: "Reports" }).click();
+    await expect(page.locator(".ld-stat", { hasText: "New leads" })).toContainText("3");
+    await expect(page.locator(".ld-card", { hasText: "By country" })).toContainText("GH");
+  });
+});

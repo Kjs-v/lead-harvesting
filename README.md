@@ -1,0 +1,90 @@
+# KJS Lead Agent
+
+Finds buyers for KJS India on public websites worldwide and puts them in a **Leads** section of the KJS website, so the sales team can contact them directly instead of searching by hand.
+
+- **Design:** [LEAD_AGENT_ARCHITECTURE.md](LEAD_AGENT_ARCHITECTURE.md)
+- **Merging into the main site:** [backend/INTEGRATION.md](backend/INTEGRATION.md)
+- **Deploying on the production server (kjs-prod, behind its Nginx):** [deploy/DEPLOY.md](deploy/DEPLOY.md)
+
+## What is in this folder
+
+| Folder | Runs on | What it is |
+|---|---|---|
+| `backend/app/leads/` | Website VPS (FastAPI) | Leads module: database tables, dashboard API, private agent API, duplicate merge, scoring |
+| `backend/app/main.py` | Local testing only | Small host app so the module runs on its own |
+| `backend/migrations/` | Website DB | PostgreSQL script for the `leads_*` tables |
+| `frontend/src/leads/` | Website (React) | Leads pages: Active demand, Prospects, Needs contact, Review, Search tasks, Block list, Reports |
+| `agent/` | Agent VPS (Docker) | The agent: sources, polite crawler, extraction, checks, sends leads to the website |
+
+## What works in version 0.1
+
+| Area | Status |
+|---|---|
+| Sources | ✅ OpenStreetMap (businesses by city) · ✅ Wikidata (companies by country) · ✅ Web search via your own SearXNG (multi-language queries) · ✅ Directory pages (embassy importer lists, fair exhibitor lists, chamber lists; HTML and PDF) |
+| Website reading | ✅ Home + up to 5 Contact/About/Team/Products pages per company; robots.txt; 1 request per 5 s per site; blocked sites (LinkedIn, Facebook, Alibaba…) never opened |
+| Extraction | ✅ Emails (incl. "name [at] domain" and Cloudflare-hidden), phones (country-aware), WhatsApp links, social links, contact forms, products, buyer type, unit (multi-language keywords) |
+| AI (optional) | ✅ Local Ollama refines buyer type/products/names when configured; rules-only otherwise. AI never supplies emails or phones |
+| Checks | ✅ Email: domain accepts mail, disposable/placeholder filter · ✅ Phone: valid number, mobile/landline, country · Badges: Likely / Unconfirmed / Guessed / Dead |
+| Website side | ✅ Duplicate merge (domain, email, phone, fuzzy name → review), scoring with reasons, 3 lists, review queue, block list, opt-out suppression, Unit 2 nurture date, pipeline status, notes, follow-ups, feedback, CSV export, reports, agent status |
+| Security | ✅ Agent API HMAC-signed with time window; SSRF guard (no private IPs, re-checked on every redirect); size and time limits; CSV formula escaping |
+
+**Not yet built (next phases, see architecture section 20):** news/Google Alerts RSS and tender sources (UNGM, TED), trade-fair-specific readers, UN Comtrade country suggestions, deep mailbox check (Reacher), reading JavaScript-only websites (Playwright), AI-drafted first messages, weekly digest email, "similar companies" search.
+
+## Try it on this PC
+
+**Easiest:** double-click `start.bat`. It opens the backend, the Leads pages and the agent in three windows, then the browser (token `kjs-test-123`). Close the three "KJS" windows to stop.
+
+Manual steps:
+
+Needs Python 3.12+ and Node 20+.
+
+```bash
+# one time
+python -m venv .venv
+.venv/Scripts/pip install -r backend/requirements.txt -r agent/requirements.txt
+cd frontend && npm install && cd ..
+
+# 1) website backend (SQLite file, test login)
+cd backend
+set LEADS_ADMIN_TOKEN=choose-a-test-token
+set LEADS_AGENT_SECRET=<64 random hex characters>
+..\.venv\Scripts\python -m uvicorn app.main:app --port 8000
+
+# 2) Leads pages (new terminal): open http://localhost:5173 and enter the test token
+cd frontend && npm run dev
+
+# 3) agent (new terminal), same secret as the backend
+cd agent
+set AGENT_WEBSITE_URL=http://localhost:8000
+set AGENT_SECRET=<same 64 hex characters>
+..\.venv\Scripts\python -m kjs_agent serve
+```
+
+Create a search task on the **Search tasks** page and click **Run now**. The agent picks it up within a minute.
+
+**Test a task without the website:** `python -m kjs_agent try examples/task_nigeria.json --out leads.json` (inside `agent/`).
+
+Web search needs a SearXNG instance (`AGENT_SEARXNG_URL`), and AI needs Ollama (`AGENT_OLLAMA_URL`); both come with the Docker setup below. Without them the agent still works with OpenStreetMap, Wikidata and directory pages, using rules.
+
+## Deploy the agent (agent VPS)
+
+Ubuntu 24.04, 8 vCPU / 32 GB recommended (4 vCPU / 16 GB minimum), Docker installed.
+
+```bash
+cd agent
+cp .env.example .env          # fill AGENT_WEBSITE_URL, AGENT_SECRET, SEARXNG_SECRET
+docker compose up -d
+docker compose exec ollama ollama pull qwen2.5:7b
+docker compose logs -f agent  # watch it work
+```
+
+No ports are opened to the internet. The agent only makes outgoing requests.
+
+## Tests
+
+```bash
+cd backend && ..\.venv\Scripts\python -m pytest -q   # 13 tests: ingest, merge, scoring, security, dashboard
+cd agent   && ..\.venv\Scripts\python -m pytest -q   # 26 tests: extraction, sorting, safety, sources, pipeline
+cd frontend && npm run build                          # type-check + build
+cd frontend && npm run test:e2e                       # 13 browser tests (Playwright, uses installed Chrome; own test servers + empty DB)
+```

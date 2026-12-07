@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+frontend/dist/
+.env
+*.db
+*.db-wal
+*.db-shm
+frontend/test-results/
+frontend/playwright-report/
+kjs-leads.tar.gz
+*.tsbuildinfo

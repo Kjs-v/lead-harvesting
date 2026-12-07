@@ -1,0 +1,9 @@
+# Leads module (add these to the main site's requirements if missing)
+fastapi==0.165.0
+sqlalchemy==2.0.58
+psycopg[binary]==3.2.13
+pydantic==2.14.4
+phonenumbers==9.0.44
+rapidfuzz==3.14.7
+# Standalone server
+uvicorn==0.55.0

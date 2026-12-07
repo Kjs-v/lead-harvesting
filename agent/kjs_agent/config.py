@@ -1,0 +1,36 @@
+import os
+from dataclasses import dataclass, field
+
+VERSION = "0.1.0"
+
+
+def _env(name: str, default: str = "") -> str:
+    return os.getenv(name, default).strip()
+
+
+@dataclass
+class AgentConfig:
+    website_url: str = field(default_factory=lambda: _env("AGENT_WEBSITE_URL", "http://localhost:8000").rstrip("/"))
+    agent_secret: str = field(default_factory=lambda: _env("AGENT_SECRET"))
+    searxng_url: str = field(default_factory=lambda: _env("AGENT_SEARXNG_URL").rstrip("/"))   # empty = web search off
+    ollama_url: str = field(default_factory=lambda: _env("AGENT_OLLAMA_URL").rstrip("/"))     # empty = rules only
+    ollama_model: str = field(default_factory=lambda: _env("AGENT_OLLAMA_MODEL", "qwen2.5:7b"))
+    store_path: str = field(default_factory=lambda: _env("AGENT_STORE_PATH", "agent_state.db"))
+    bot_info_url: str = field(default_factory=lambda: _env("AGENT_BOT_INFO_URL", "https://kjsindia.com/bot"))
+    per_domain_delay: float = field(default_factory=lambda: float(_env("AGENT_PER_DOMAIN_DELAY", "5")))
+    max_pages_per_site: int = field(default_factory=lambda: int(_env("AGENT_MAX_PAGES_PER_SITE", "6")))
+    concurrency: int = field(default_factory=lambda: int(_env("AGENT_CONCURRENCY", "4")))
+    max_queries_per_run: int = field(default_factory=lambda: int(_env("AGENT_MAX_QUERIES_PER_RUN", "12")))
+    recheck_days: int = field(default_factory=lambda: int(_env("AGENT_RECHECK_DAYS", "30")))
+    poll_seconds: int = field(default_factory=lambda: int(_env("AGENT_POLL_SECONDS", "60")))
+    max_page_bytes: int = 5_000_000
+    max_pdf_bytes: int = 10_000_000
+    timeout_seconds: float = 25.0
+
+    @property
+    def user_agent(self) -> str:
+        return f"KJSLeadAgent/{VERSION} (+{self.bot_info_url})"
+
+    @property
+    def robots_token(self) -> str:
+        return "KJSLeadAgent"

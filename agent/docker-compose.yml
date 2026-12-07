@@ -1,0 +1,44 @@
+# Agent VPS stack. Start with:  docker compose up -d
+# Then load the AI model once:  docker compose exec ollama ollama pull qwen2.5:7b
+#
+# Image tags: pin exact versions after the first successful deploy (docker image ls), then update monthly.
+services:
+  agent:
+    build: .
+    restart: always
+    env_file: .env
+    environment:
+      AGENT_SEARXNG_URL: http://searxng:8080
+      AGENT_OLLAMA_URL: http://ollama:11434
+    volumes:
+      - agent-data:/data
+    depends_on: [searxng, ollama]
+    mem_limit: 1g
+    networks: [internal, egress]
+
+  searxng:
+    image: searxng/searxng:latest
+    restart: always
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in .env}
+    mem_limit: 512m
+    networks: [internal, egress]     # no ports published: reachable only by the agent
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: always
+    volumes:
+      - ollama-models:/root/.ollama
+    mem_limit: 10g
+    networks: [internal, egress]     # egress only needed for "ollama pull"
+
+volumes:
+  agent-data:
+  ollama-models:
+
+networks:
+  internal:
+    internal: true
+  egress: {}

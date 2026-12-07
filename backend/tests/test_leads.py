@@ -1,0 +1,144 @@
+import time
+
+from conftest import TASK, agent_call, lead
+
+from app.leads.normalize import normalize_domain, normalize_name, phone_e164
+
+
+def test_normalize():
+    assert normalize_domain("https://WWW.Bello-Foods.ng/contact?x=1") == "bello-foods.ng"
+    assert normalize_name("Bello Foods Pvt. Ltd.") == normalize_name("BELLO FOODS LIMITED") == "bello foods"
+    assert normalize_name("Nestlé S.A.") == "nestle"
+    assert normalize_name("شركة الأغذية") != ""
+    assert phone_e164("0803 123 4567", "NG") == "+2348031234567"
+    assert phone_e164("12345", "NG") is None
+
+
+def test_dashboard_requires_login(client):
+    assert client.get("/api/leads", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get("/api/leads", headers={"Authorization": ""}).status_code == 401
+
+
+def test_agent_signature_checks(client):
+    assert agent_call(client, "POST", "/internal/agent/heartbeat", {"version": "1"}).status_code == 200
+    assert agent_call(client, "POST", "/internal/agent/heartbeat", {"version": "1"}, secret="x" * 40).status_code == 401
+    old = int(time.time()) - 3600
+    assert agent_call(client, "POST", "/internal/agent/heartbeat", {"version": "1"}, ts=old).status_code == 401
+    # The admin token must not open the agent API
+    assert client.post("/internal/agent/heartbeat", json={"version": "1"}).status_code == 401
+
+
+def test_task_claim_once(client):
+    tid = client.post("/api/leads/tasks", json=TASK).json()["id"]
+    first = agent_call(client, "POST", "/internal/agent/claim-tasks").json()
+    assert [t["id"] for t in first["tasks"]] == [tid]
+    assert agent_call(client, "POST", "/internal/agent/claim-tasks").json()["tasks"] == []
+    client.post(f"/api/leads/tasks/{tid}/run")
+    assert len(agent_call(client, "POST", "/internal/agent/claim-tasks").json()["tasks"]) == 1
+
+
+def test_ingest_merge_and_score(client):
+    tid = client.post("/api/leads/tasks", json=TASK).json()["id"]
+    r = agent_call(client, "POST", "/internal/agent/leads", {"leads": [lead("osm:1", task_id=tid)]}).json()
+    assert r["results"] == {"osm:1": "added"}
+    # Same key again -> seen; same domain from another source -> merged
+    r = agent_call(client, "POST", "/internal/agent/leads", {"leads": [
+        lead("osm:1", task_id=tid),
+        lead("web:9", task_id=tid, source="web_search", name="Bello Foods Limited", website="http://bellofoods.ng",
+             contacts=[{"email": "Sales@BelloFoods.ng", "email_badge": "verified"},
+                       {"name": "Ade Bello", "role": "Purchase Manager", "email": "ade@bellofoods.ng", "email_badge": "likely"}]),
+    ]}).json()
+    assert r["results"] == {"osm:1": "seen", "web:9": "merged"}
+    page = client.get("/api/leads").json()
+    assert page["total"] == 1
+    c = page["items"][0]
+    assert c["category"] == "prospect" and c["nurture_until"] == "2027-03-01"
+    assert {x["email"] for x in c["contacts"]} == {"sales@bellofoods.ng", "ade@bellofoods.ng"}
+    assert next(x for x in c["contacts"] if x["email"] == "sales@bellofoods.ng")["email_badge"] == "verified"
+    assert c["score"] >= 70 and any("product match" in r for r in c["score_reasons"])
+    detail = client.get(f"/api/leads/{c['id']}").json()
+    assert len(detail["evidence"]) == 2
+
+
+def test_active_demand_and_needs_contact(client):
+    agent_call(client, "POST", "/internal/agent/leads", {"leads": [
+        lead("rfq:1", kind="active_demand", name="Accra Sweets", website=None, country="GH", contacts=[],
+             requirement="Need 2 containers cream wafers monthly"),
+        lead("osm:2", name="Kano Wholesale", website="https://kanowholesale.example", contacts=[]),
+    ]})
+    cats = {c["name"]: c["category"] for c in client.get("/api/leads").json()["items"]}
+    assert cats == {"Accra Sweets": "active_demand", "Kano Wholesale": "needs_contact"}
+    assert client.get("/api/leads", params={"q": "containers"}).json()["total"] == 1
+
+
+def test_blocklist_and_suppression(client):
+    client.post("/api/leads/blocklist", json={"type": "customer", "value": "Nestle"})
+    r = agent_call(client, "POST", "/internal/agent/leads", {"leads": [lead("x:1", name="Nestlé S.A.", website="https://nestle.com")]}).json()
+    assert r["results"]["x:1"] == "blocked"  # legal suffix and accents ignored
+    client.post("/api/leads/blocklist", json={"type": "domain", "value": "nestle.com"})
+    r = agent_call(client, "POST", "/internal/agent/leads", {"leads": [
+        lead("x:2", name="Nestle India", website="https://www.nestle.com/in", contacts=[])]}).json()
+    assert r["results"]["x:2"] == "blocked"
+
+    agent_call(client, "POST", "/internal/agent/leads", {"leads": [lead("y:1")]})
+    cid = next(c["id"] for c in client.get("/api/leads").json()["items"] if c["name"] == "Bello Foods Ltd")
+    assert client.delete(f"/api/leads/{cid}", params={"opt_out": True}).status_code == 204
+    r = agent_call(client, "POST", "/internal/agent/leads", {"leads": [
+        lead("y:2", name="Other name", website="https://other.example", contacts=[{"phone": "+2348031234567", "phone_badge": "likely"}])]}).json()
+    assert r["results"]["y:2"] == "suppressed"
+
+
+def test_keep_rule_contact_only(client):
+    tid = client.post("/api/leads/tasks", json=dict(TASK, keep_rule="contact_only")).json()["id"]
+    r = agent_call(client, "POST", "/internal/agent/leads", {"leads": [lead("k:1", task_id=tid, contacts=[])]}).json()
+    assert r["results"]["k:1"] == "skipped"
+
+
+def test_low_score_goes_to_review_and_fuzzy_duplicate(client):
+    tid = client.post("/api/leads/tasks", json=dict(TASK, min_score=90)).json()["id"]
+    agent_call(client, "POST", "/internal/agent/leads", {"leads": [lead("r:1", task_id=tid, contacts=[], buyer_type=None)]})
+    assert client.get("/api/leads").json()["total"] == 0
+    review = client.get("/api/leads", params={"in_review": True}).json()
+    assert review["total"] == 1
+    cid = review["items"][0]["id"]
+    assert client.post(f"/api/leads/{cid}/review", params={"approve": True}).json() == {"approved": True}
+    assert client.get("/api/leads").json()["total"] == 1
+
+    agent_call(client, "POST", "/internal/agent/leads", {"leads": [lead("r:2", name="Bello Food Ltd", website="https://bello2.example", contacts=[])]})
+    dup = client.get("/api/leads", params={"in_review": True}).json()["items"][0]
+    assert dup["possible_duplicate_of"] == cid
+    merged = client.post(f"/api/leads/{dup['id']}/merge-into/{cid}").json()
+    assert len(merged["evidence"]) == 2 and client.get(f"/api/leads/{dup['id']}").status_code == 404
+
+
+def test_activities_wrong_number_and_feedback(client):
+    agent_call(client, "POST", "/internal/agent/leads", {"leads": [lead("a:1")]})
+    c = client.get("/api/leads").json()["items"][0]
+    contact = c["contacts"][0]
+    d = client.post(f"/api/leads/{c['id']}/activities", json={"type": "wrong_number", "contact_id": contact["id"]}).json()
+    assert d["contacts"][0]["phone_badge"] == "dead" and d["contacts"][0]["whatsapp"] is False
+    d = client.post(f"/api/leads/{c['id']}/activities", json={"type": "feedback", "feedback": "bad"}).json()
+    assert d["feedback"] == "bad" and d["score"] < c["score"]
+    d = client.patch(f"/api/leads/{c['id']}", json={"status": "contacted"}).json()
+    assert [a["type"] for a in d["activities"]][:1] == ["status"]
+
+
+def test_export_csv_escapes_formulas(client):
+    agent_call(client, "POST", "/internal/agent/leads", {"leads": [lead("e:1", name="=HYPERLINK(\"x\")")]})
+    text = client.get("/api/leads/export.csv").text
+    assert "'=HYPERLINK" in text and "sales@bellofoods.ng [likely]" in text
+
+
+def test_reports_and_status(client):
+    agent_call(client, "POST", "/internal/agent/leads", {"leads": [lead("s:1")]})
+    rep = client.get("/api/leads/reports").json()
+    assert rep["total"] == 1 and rep["verified_contact_rate"] == 1.0 and rep["by_source"] == {"osm": 1}
+    assert rep["by_country"] == {"NG": 1}
+    assert client.get("/api/leads/agent-status").json()["online"] is False
+    agent_call(client, "POST", "/internal/agent/heartbeat", {"version": "0.1"})
+    assert client.get("/api/leads/agent-status").json()["online"] is True
+
+
+def test_bad_ingest_input_rejected(client):
+    r = agent_call(client, "POST", "/internal/agent/leads", {"leads": [lead("b:1", website="javascript:alert(1)")]})
+    assert r.status_code == 422
