@@ -2,9 +2,32 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, downloadCsv, type LeadFilters } from "./api";
 import type { Company } from "./types";
 import { STATUSES } from "./types";
-import { BadgePill, Empty, ErrorBox, ScoreChip, errMsg } from "./ui";
+import { BadgePill, Empty, ErrorBox, ScoreChip, errMsg, fmtDate } from "./ui";
 
 const PAGE = 50;
+
+// Dates are the user's own calendar days; the server gets the exact start and end instants.
+const pad = (n: number) => String(n).padStart(2, "0");
+const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const dayOf = (s: string, add = 0) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d + add); };
+const PRESETS: Record<string, [number, number]> = { today: [0, 0], yesterday: [-1, -1], "7d": [-6, 0], "30d": [-29, 0] };
+
+type Found = { preset: string; from: string; to: string };
+
+function foundRange(r: Found): { found_from?: string; found_to?: string } {
+  let { from, to } = r;
+  if (PRESETS[r.preset]) {
+    const today = ymd(new Date());
+    from = ymd(dayOf(today, PRESETS[r.preset][0]));
+    to = ymd(dayOf(today, PRESETS[r.preset][1]));
+  } else if (r.preset !== "custom") {
+    return {};
+  }
+  return {
+    found_from: from ? dayOf(from).toISOString() : undefined,
+    found_to: to ? dayOf(to, 1).toISOString() : undefined, // end of the "to" day
+  };
+}
 
 export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
   base: LeadFilters; onOpen: (id: number) => void; refreshKey: number; title: string; hint: string;
@@ -13,13 +36,15 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
   const [data, setData] = useState<{ total: number; items: Company[] } | null>(null);
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const filters = { ...f, ...base, offset, limit: PAGE };
+  const [found, setFound] = useState<Found>({ preset: "", from: "", to: "" });
+  // "Today" / "Last 7 days" are turned into dates inside load, at request time, so a tab left open past midnight moves on.
+  const choice = { ...f, found, ...base, offset };
   const latest = useRef(0); // only the newest request may update the table
 
   const load = useCallback(async () => {
     const mine = ++latest.current;
     try {
-      const r = await api.leads(filters);
+      const r = await api.leads({ ...f, ...foundRange(found), ...base, offset, limit: PAGE });
       if (mine !== latest.current) return;
       setError(null);
       setData(r);
@@ -27,16 +52,30 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
       if (mine === latest.current) setError(errMsg(e));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(filters), refreshKey]);
+  }, [JSON.stringify(choice), refreshKey]);
 
   useEffect(() => {
     const t = setTimeout(load, 250);
     return () => clearTimeout(t);
   }, [load]);
 
+  // Auto-refresh: reload every minute while the page is visible, and at once when the user comes back to it.
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  useEffect(() => {
+    const tick = () => { if (!document.hidden) loadRef.current(); };
+    const t = setInterval(tick, 60_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
+  }, []);
+
   const set = (patch: LeadFilters) => {
     setOffset(0);
     setF((x) => ({ ...x, ...patch }));
+  };
+  const setFoundPart = (patch: Partial<Found>) => {
+    setOffset(0);
+    setFound((x) => ({ ...x, ...patch }));
   };
 
   return (
@@ -46,7 +85,7 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
           <h2>{title}</h2>
           <p className="ld-muted">{hint}</p>
         </div>
-        <button onClick={() => downloadCsv({ ...f, ...base }).catch((e) => setError(errMsg(e)))}>Export to Excel (CSV)</button>
+        <button onClick={() => downloadCsv({ ...f, ...foundRange(found), ...base }).catch((e) => setError(errMsg(e)))}>Export to Excel (CSV)</button>
       </div>
       <div className="ld-filters">
         <label>Search<input type="search" placeholder="Company, email, product…" onChange={(e) => set({ q: e.target.value })} /></label>
@@ -64,6 +103,16 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
           </select>
         </label>
         <label>Min score<input type="number" min={0} max={100} onChange={(e) => set({ min_score: e.target.value ? Number(e.target.value) : undefined })} /></label>
+        <label>Date found
+          <select value={found.preset} onChange={(e) => setFoundPart({ preset: e.target.value })}>
+            <option value="">Any time</option><option value="today">Today</option><option value="yesterday">Yesterday</option>
+            <option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="custom">Choose dates…</option>
+          </select>
+        </label>
+        {found.preset === "custom" && <>
+          <label>From<input type="date" value={found.from} max={found.to || undefined} onChange={(e) => setFoundPart({ from: e.target.value })} /></label>
+          <label>To<input type="date" value={found.to} min={found.from || undefined} onChange={(e) => setFoundPart({ to: e.target.value })} /></label>
+        </>}
         <label className="ld-check"><input type="checkbox" onChange={(e) => set({ verified_only: e.target.checked })} /> Verified / likely contact</label>
         <label className="ld-check"><input type="checkbox" onChange={(e) => set({ follow_up_due: e.target.checked })} /> Follow-up due</label>
         <label>Sort
@@ -79,7 +128,7 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
           <div className="ld-table-wrap">
             <table className="ld-table">
               <thead>
-                <tr><th>Score</th><th>Company</th><th>Country</th><th>Type</th><th>Products</th><th>Contact</th><th>Status</th></tr>
+                <tr><th>Score</th><th>Company</th><th>Country</th><th>Type</th><th>Products</th><th>Contact</th><th>Status</th><th>Date found</th></tr>
               </thead>
               <tbody>
                 {data.items.map((c) => {
@@ -102,6 +151,7 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
                         {!email && !phone && <span className="ld-muted">No contact yet</span>}
                       </td>
                       <td>{c.status}{c.nurture_until ? <div className="ld-muted">Nurture until {c.nurture_until}</div> : null}</td>
+                      <td className="ld-nowrap">{fmtDate(c.created_at)}</td>
                     </tr>
                   );
                 })}

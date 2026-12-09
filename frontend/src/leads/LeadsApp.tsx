@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { HOT_SCORE, useHotLeadAlerts } from "./alerts";
 import { api } from "./api";
 import { BlockList } from "./BlockList";
 import { LeadDetail } from "./LeadDetail";
@@ -30,6 +31,7 @@ export function LeadsApp() {
   const [agent, setAgent] = useState<{ online: boolean; last_heartbeat: string | null } | null>(null);
   const bump = useCallback(() => setRefresh((x) => x + 1), []);
   const close = useCallback(() => setOpenId(null), []);
+  const alerts = useHotLeadAlerts(setOpenId);
 
   useEffect(() => {
     try { sessionStorage.setItem("leads_tab", tab); } catch { /* storage may be blocked */ }
@@ -48,6 +50,11 @@ export function LeadsApp() {
         <span className={`ld-agent ${agent?.online ? "on" : "off"}`} title={agent?.last_heartbeat ? `Last seen ${new Date(agent.last_heartbeat).toLocaleString()}` : "Never seen"}>
           Agent {agent?.online ? "online" : "offline"}
         </span>
+        <button className={`ld-alerts ${alerts.state}`} onClick={alerts.toggle} disabled={alerts.state === "unsupported" || alerts.state === "blocked"}
+          title={alerts.state === "blocked" ? "Pop-ups are blocked for this site. Allow notifications in the browser's site settings."
+            : `Pop-up on this computer for buyer requests and leads scoring ${HOT_SCORE}+`}>
+          {alerts.state === "on" ? "🔔 Alerts on" : alerts.state === "blocked" ? "🔕 Alerts blocked" : alerts.state === "unsupported" ? "🔕 No alerts in this browser" : "🔕 Turn on alerts"}
+        </button>
       </header>
       <nav className="ld-tabs" role="tablist">
         {TABS.map((t) => (

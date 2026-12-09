@@ -21,14 +21,14 @@ Finds buyers for KJS India on public websites worldwide and puts them in a **Lea
 | Area | Status |
 |---|---|
 | Sources | ✅ OpenStreetMap (businesses by city) · ✅ Wikidata (companies by country) · ✅ Web search via your own SearXNG (multi-language queries) · ✅ Directory pages (embassy importer lists, fair exhibitor lists, chamber lists; HTML and PDF) |
-| Website reading | ✅ Home + up to 5 Contact/About/Team/Products pages per company; robots.txt; 1 request per 5 s per site; blocked sites (LinkedIn, Facebook, Alibaba…) never opened |
+| Website reading | ✅ Home + up to 5 Contact/About/Team/Products pages per company; robots.txt; 1 request per 5 s per site; blocked sites (LinkedIn, Facebook, Alibaba…) never opened · ✅ Optional headless browser (Playwright) for JavaScript websites, used only when the normal read finds no email or phone (`AGENT_BROWSER=1`) |
 | Extraction | ✅ Emails (incl. "name [at] domain" and Cloudflare-hidden), phones (country-aware), WhatsApp links, social links, contact forms, products, buyer type, unit (multi-language keywords) |
 | AI (optional) | ✅ Local Ollama refines buyer type/products/names when configured; rules-only otherwise. AI never supplies emails or phones |
 | Checks | ✅ Email: domain accepts mail, disposable/placeholder filter · ✅ Phone: valid number, mobile/landline, country · Badges: Likely / Unconfirmed / Guessed / Dead |
 | Website side | ✅ Duplicate merge (domain, email, phone, fuzzy name → review), scoring with reasons, 3 lists, review queue, block list, opt-out suppression, Unit 2 nurture date, pipeline status, notes, follow-ups, feedback, CSV export, reports, agent status |
 | Security | ✅ Agent API HMAC-signed with time window; SSRF guard (no private IPs, re-checked on every redirect); size and time limits; CSV formula escaping |
 
-**Not yet built (next phases, see architecture section 20):** news/Google Alerts RSS and tender sources (UNGM, TED), trade-fair-specific readers, UN Comtrade country suggestions, deep mailbox check (Reacher), reading JavaScript-only websites (Playwright), AI-drafted first messages, weekly digest email, "similar companies" search.
+**Not yet built (next phases, see architecture section 20):** news/Google Alerts RSS and tender sources (UNGM, TED), trade-fair-specific readers, UN Comtrade country suggestions, deep mailbox check (Reacher), AI-drafted first messages, weekly digest email, "similar companies" search.
 
 ## Try it on this PC
 

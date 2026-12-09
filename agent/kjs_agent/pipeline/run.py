@@ -60,7 +60,27 @@ async def read_website(f: Finding, ctx) -> list[Extracted]:
         p = await ctx.fetcher.get(url)
         if p is not None and not p.is_pdf:
             pages.append(parse_html(p.text, p.url, region))
+    renderer = getattr(ctx, "renderer", None)
+    if renderer and not any(p.emails or p.phones or p.whatsapp for p in pages):
+        pages += await read_with_browser(home.url, renderer, ctx.cfg.browser_pages, region)
     return pages
+
+
+async def read_with_browser(home_url: str, renderer, budget: int, region: str | None) -> list[Extracted]:
+    """Fallback for JavaScript websites: home page, then the most useful subpages, in a real browser."""
+    if budget < 1:
+        return []
+    home = await renderer.render(home_url)
+    if home is None:
+        return []
+    out = [parse_html(home.text, home.url, region)]
+    for url in pick_subpages(out[0], budget - 1):
+        if any(x.emails or x.phones or x.whatsapp for x in out):
+            break  # found contacts: no need to open more pages
+        p = await renderer.render(url)
+        if p is not None:
+            out.append(parse_html(p.text, p.url, region))
+    return out
 
 
 async def enrich(f: Finding, task: dict, ctx) -> dict | None:
@@ -165,7 +185,9 @@ async def enrich(f: Finding, task: dict, ctx) -> dict | None:
     }
 
 
-async def run_task(task: dict, ctx, blocked_domains: set[str] = frozenset(), blocked_names: set[str] = frozenset()) -> RunResult:
+async def run_task(task: dict, ctx, blocked_domains: set[str] = frozenset(), blocked_names: set[str] = frozenset(),
+                   on_lead=None) -> RunResult:
+    """on_lead(lead) is awaited as soon as each lead is ready, so it can be sent at once instead of at the end."""
     result = RunResult()
     findings: list[Finding] = []
     for src in task.get("sources") or []:
@@ -205,7 +227,13 @@ async def run_task(task: dict, ctx, blocked_domains: set[str] = frozenset(), blo
                 log.warning("Enrich failed for %s: %s", f.name, e)
                 return None
             ctx.store.mark_processed(finding_key(f), bool(lead and any(c.get("email_badge") not in (None, "guessed", "dead") or c.get("phone") for c in lead["contacts"])))
-            return lead
+        # Hand over outside the semaphore: a slow website must not keep workers from reading the next company.
+        if lead and on_lead:
+            try:
+                await on_lead(lead)
+            except Exception as e:  # sending problems must not stop the run; the lead stays in the outbox
+                log.warning("Could not hand over lead %s: %s", f.name, e)
+        return lead
 
     result.leads = [l for l in await asyncio.gather(*(one(f) for f in todo)) if l]
     return result

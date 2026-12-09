@@ -1,0 +1,249 @@
+# KJS Lead Agent: Project Status and Roadmap
+
+**Last updated:** 9 Dec 2026 (PR #1: https://github.com/Kjs-v/lead-harvesting/pull/1)
+
+This file says what has been built, what is planned, and which paid tools could make the system better later. Update it whenever the project changes. The full technical design is in [LEAD_AGENT_ARCHITECTURE.md](LEAD_AGENT_ARCHITECTURE.md). How to run it is in [README.md](README.md). How to deploy it is in [deploy/DEPLOY.md](deploy/DEPLOY.md).
+
+---
+
+## 1. What the project is
+
+An agent that searches public websites around the world for **buyers of KJS India products** (Unit 1: coffee, beverages, stick packs; Unit 2: biscuits, wafers, chocolate, cakes). It puts them in a **Leads** section, so the sales team can contact them instead of searching by hand.
+
+- **Free and open-source tools only** (for now).
+- The agent **finds and checks** leads. **People send every message.** There is no automatic email or WhatsApp.
+- Parts:
+  - `agent/`: the search agent (Python)
+  - `backend/app/leads/`: the website API (FastAPI)
+  - `frontend/src/leads/`: the Leads pages (React)
+
+---
+
+## 2. Current status
+
+| Item | Status |
+|---|---|
+| Version | **0.1** |
+| Code | On GitHub at `Kjs-v/lead-harvesting`, branch `main` |
+| Runs on this PC | ✅ Yes (`start.bat`) |
+| Runs on the production server (`kjs-prod`) | ⏳ Deployment guide ready ([deploy/DEPLOY.md](deploy/DEPLOY.md)). Not yet confirmed as running |
+| Web search (SearXNG) | Included in the server setup. Off on this PC |
+| AI (Ollama, `qwen2.5:3b`) | Optional, **off by default** (the server has limited memory). The agent uses rules only |
+| Browser for JavaScript websites (Playwright) | ✅ Built. **On** on this PC (`start.bat`). **Off** on the server until switched on ([deploy/DEPLOY.md](deploy/DEPLOY.md)) |
+| Merged into the main kjsindia.com website | ⏳ Not yet. Steps are in [backend/INTEGRATION.md](backend/INTEGRATION.md) |
+
+---
+
+## 3. What has been done
+
+### 1–3 Dec 2026: planning
+- Requirements agreed: worldwide buyers, all segments (Unit 1, Unit 2, export, trading), leads kept only on the website (no outside CRM), free tools only.
+- Architecture written: [LEAD_AGENT_ARCHITECTURE.md](LEAD_AGENT_ARCHITECTURE.md).
+
+### 3 Dec 2026: version 0.1 built
+**Sources**
+- OpenStreetMap: wholesalers, supermarkets, import/export offices and distributors in chosen cities.
+- Wikidata: food, beverage and retail companies by country.
+- Web search through our own SearXNG: up to 12 searches per run, in several languages.
+- Directory pages: embassy importer lists, trade fair exhibitor lists, chamber lists (HTML and PDF).
+
+**Reading websites**
+- Reads the home page plus up to 5 Contact, About, Team and Products pages per company.
+- Follows robots.txt and waits 5 seconds between pages of the same site.
+- Never opens blocked sites (LinkedIn, Facebook, Alibaba…).
+- Safety guard: never reads private network addresses.
+
+**What it takes from each website**
+- Emails, including "name [at] domain" forms and emails hidden by Cloudflare.
+- Phone numbers, WhatsApp links, social links and contact forms.
+- Products, buyer type and unit, using keywords in several languages.
+- With AI on: buyer type, products and people's names are refined.
+
+**Contact checks**
+- Email: the domain can receive mail; disposable and placeholder addresses are dropped.
+- Phone: valid number, mobile or landline.
+- Badges: Likely / Unconfirmed / Guessed / Dead.
+
+**Website side**
+- Duplicate merge (by domain, email, phone, or a similar name, which goes to review).
+- Score from 0 to 100, with reasons.
+- Three lists: Active demand, Prospects, Needs contact. Plus a review queue.
+- Block list, opt-out, Unit 2 nurture date, pipeline status, notes, follow-ups, Good/Bad feedback.
+- CSV export, reports, and an agent online/offline status.
+
+**Security**
+- The agent API is signed with HMAC and only accepted within a short time window.
+- CSV formula escaping.
+
+**Search tasks**
+- Products, countries, cities, languages, buyer types and sources for each task.
+- How often it runs (1 hour to 30 days), max companies per run, review score, and what to do with leads that have no contact.
+
+### 4–7 Dec 2026: server deployment
+- Server: Hostinger KVM 2 (2 vCPU / 8 GB), the shared production server `kjs-prod` running AlmaLinux 10.
+- Leads runs in its own Docker containers on `127.0.0.1:8082` behind the server's Nginx, at `leads.kjsindia.com`.
+- Every container has CPU and memory limits, so the main website always keeps room.
+- Nightly backups, keeping the last 14 days.
+- Code pushed to GitHub (7 Dec).
+
+### 9 Dec 2026: improvements (not yet committed)
+- **Lead lists refresh by themselves:** every 60 seconds while the page is open, and at once when you come back to the tab.
+- **"Date found" filter:** Any time / Today / Yesterday / Last 7 days / Last 30 days / Choose dates. It uses India time.
+- **"Date found" column:** added to every lead list. The CSV export gets a "Date found (UTC)" column.
+- New backend test for the date filter. All 14 tests pass.
+- **Headless browser (Playwright + Chromium) for JavaScript websites:**
+  - **When:** used only when the normal fast read finds **no email or phone** on a company's site.
+  - **How much:** opens at most 2 pages (home, then the best Contact/About page), one at a time. It stops as soon as it finds a contact.
+  - **Same rules as the normal read:** robots.txt, a 5-second delay per site, and the private-address guard on every request, redirects included. Images and fonts are skipped.
+  - **Switch:** `AGENT_BROWSER=1`. Optional in the Docker build (`WITH_BROWSER`, about 300 MB). Needs about 500 MB more memory.
+  - **Tested:** on a real JavaScript test page, the normal read saw 17 words and the browser saw 259. 3 new tests; all 29 agent tests pass.
+- **Leads arrive as soon as they're found:**
+  - The agent sends each lead to the website the moment that company is checked, instead of all at the end of the run.
+  - If the website can't be reached, leads wait safely in the agent's outbox. It tries again after 1 minute and at the end of the run, and none are lost.
+- **Browser pop-up alerts:**
+  - A **"Turn on alerts"** button on the Leads page.
+  - When a **buyer request (Active demand)** or a lead scoring **80+** arrives, a pop-up shows on the computer within about 30 seconds, even if the tab is in the background. Clicking it opens the lead.
+  - It's set per computer and browser, and only for leads that arrive after the page was opened.
+  - New tests: 1 agent and 1 browser test. All pass (30 agent, 14 backend, 14 browser).
+- **Code review fixes (6 problems found by `/code-review`, all fixed and tested):**
+  1. A browser crash no longer loses leads. The browser restarts, and turns itself off after 3 crashes.
+  2. **Security:** page scripts can no longer open WebSockets, which would have skipped the private-address guard. WebRTC is also limited.
+  3. Every file the browser loads goes through the agent's own size-limited downloader: at most 5 MB a file and 15 MB a page.
+  4. Sending a lead no longer holds up the workers that read websites, so a slow website doesn't slow the run.
+  5. Alerts read all new leads (page by page), so a hot lead can't be missed in a big batch.
+  6. "Today" and "Last 7 days" move to the new day after midnight, even with the tab left open.
+  - Tests: 33 agent (including a real-browser test), 14 backend and 16 browser tests pass. The new tests were also checked to **fail** without the fixes.
+
+---
+
+## 4. How the agent works today (short)
+
+- **Runs all the time.** Every 60 seconds it checks whether any search task is due.
+- **Task timing.** Each task runs on its own schedule (default every 24 hours), or at once with **Run now**.
+- **Run size.** One run processes up to "Max companies per run" (default 30, max 200). Companies already checked are skipped for 30 days.
+- **When leads appear.** Each lead is sent to the website **as soon as it's checked**, during the run (since 9 Dec 2026). The page shows it within 1 minute. With alerts on, hot leads also pop up on the computer within 30 seconds.
+- **Where websites come from.** The agent has no fixed website list. It finds websites through the sources ticked in each task.
+- **Rough yield.** A one-country, one-product task gives about **100–200 companies on the first run**, then only a few new ones a day. To get more, add more cities, products, countries and languages.
+
+---
+
+## 5. What we will do next (to-do list)
+
+### Priority 1: better contacts (discussed 9 Dec 2026, not yet approved)
+Goal: find **Purchasing / Procurement** department contacts, and **Managing Director / General Manager / Key Account Manager** names, emails and phones.
+
+| # | Work | Expected result |
+|---|---|---|
+| 1 | Label each email by department: `purchase@`, `procurement@`, `import@` → Purchasing; `md@`, `ceo@`, `director@` → Management; `sales@`, `info@` → General. Show purchasing contacts first | Medium chance per company |
+| 2 | Keep **every** person's name with their job title (MD, GM, Purchase Manager, Procurement Head…), in several languages, without needing AI. Today at most one name is kept | MD/GM names: medium–good |
+| 3 | Read more pages: Management, Leadership, Board, Impressum (legal page), "Contact – Departments" | More names and department emails |
+| 4 | Link a person to the email and phone shown next to their name | Named contacts with email/phone |
+| 5 | New filters on the Leads page: "Has purchasing contact", "Has MD/GM name" | Faster for sales |
+| 6 | *Optional:* guess personal emails from names (`firstname.lastname@company.com`), marked **Guessed** | Risky: guessed emails can bounce. Off by default |
+
+**Limit:** free websites rarely publish personal emails or direct phone numbers, especially for Key Account Managers. Paid tools (section 6) are the main way to get these.
+
+### Next alert options (discussed 9 Dec 2026, not built)
+- [ ] Instant live push to the page (Server-Sent Events) instead of checking every 30–60 s.
+- [ ] Email alert to the sales team for hot leads (free, using the website's mail setup).
+- [ ] Telegram alert (free) or WhatsApp alert (paid: WhatsApp Business API, per message).
+- [ ] Run active-demand tasks every 1–2 hours, and check RSS/buy-lead feeds every 15–30 minutes.
+
+### Testing
+- [ ] Work through [E2E_TEST_PLAN.md](E2E_TEST_PLAN.md): 52 tests in 3 priorities, with instant-coffee test data (Agglomerated and Spray-Dried) for AE, SA, GB, DE, NG, EG, AU, MA, TR, MX, CL.
+- [x] **Priority-1 tests run** (9 Dec 2026): 17 of 24 pass, 2 pass but need the server check, 3 fail, 2 are server-only checks. New automated coffee tests: `frontend/e2e/p1-coffee.spec.ts` (10 Playwright tests) and `test_p1_…` in the agent tests.
+- [x] **Fixed K1, K2, K3, K5, K6** (9 Dec 2026). K4 (Turkish "İ" search, minor) is still open. **K7:** retest the real coffee search (P1-09) on the server with web search on. On the test PC it found 0 instant-coffee buyers: Wikidata only lists big food companies, and both public OpenStreetMap servers were down. The problems the P1 run found were (details in E2E_TEST_PLAN.md section 5):
+  - **K1/K2: coffee product names unknown.** A real Australia run gave **0 leads** with "Spray-Dried Instant Coffee", and 5 with extra spellings.
+  - **K3: Cities box** splits "Dubai, UAE" into two places.
+  - **K5: OpenStreetMap** fails for all cities when one server sends an error page.
+  - **K6: buyer types** not strictly applied. The real run kept a brand, a manufacturer, a café and a pie cart.
+  - **K4 (minor): search** for the Turkish "İ" doesn't work on the local test database.
+
+### Priority 2: rest of the plan (architecture section 20)
+- [ ] **Deploy and check on the production server.** Make sure the agent heartbeat shows "online".
+- [ ] **Merge into the main kjsindia.com website** ([backend/INTEGRATION.md](backend/INTEGRATION.md)).
+- [ ] **Run the sales team's first 3–5 real searches** as tasks and measure the results.
+- [ ] **Fill the Block list** with existing customers and competitors.
+- [ ] **Active demand sources:** news / Google Alerts RSS ("looking for wafer supplier"), public buy-lead pages.
+- [ ] **Tenders:** UNGM, WFP, EU TED.
+- [ ] **Trade fair exhibitor readers:** Gulfood, ISM, SIAL, Anuga, Aahar, Fancy Food.
+- [ ] **UN Comtrade:** suggest the top importing countries for each product (HS 1905, 1806, 1704, 2101, 1901).
+- [ ] **Deep email check (Reacher):** needs outbound port 25, which shared hosting often blocks.
+- [x] **Read websites built with JavaScript** (Playwright). Done 9 Dec 2026.
+- [ ] **Switch on the browser on the server** once memory allows (`free -h` shows at least 2 GB available).
+- [ ] **AI-drafted first messages** for sales to edit and send.
+- [ ] **Weekly digest email** to the sales team.
+- [ ] **"Similar companies"** and **"competitor customers"** search.
+- [ ] **Unit 2 buyer list ready for the March 2027 launch.**
+
+### Open questions
+- Is a second server (just for the agent) approved later, or will it stay on `kjs-prod`?
+- Sales team size, regions, and rules for assigning leads.
+- List of existing customers and competitors for the block list.
+- Priority countries and languages.
+- Bot info page on kjsindia.com (`/bot`), which the agent names in its User-Agent.
+
+---
+
+## 6. Paid tools to consider later
+
+Ordered roughly by value for KJS. **Prices are rough and change often. Check the vendor's current pricing before buying.**
+
+### A. Find decision-makers (names, emails, phones of MD / GM / Purchase managers)
+| Tool | What it gives | Rough price | Notes |
+|---|---|---|---|
+| **Apollo.io** | Very large B2B contact database, job titles, emails, some phones; API | Free tier; paid from about **$50–100 / user / month** | Best value to start. Search "Procurement Manager, food importer, UAE". Has an API for the agent |
+| **Hunter.io** | Finds and checks emails for a company domain; email pattern guesser | Free 25 searches/month; paid from about **$35–50 / month** | Easy to add to the agent: give it a domain, get named emails |
+| **Snov.io** | Similar to Hunter, plus email checking | From about **$30–40 / month** | Cheaper alternative |
+| **Lusha** | Direct phone numbers and emails | From about **$30–50 / user / month** | Good for mobile numbers |
+| **LinkedIn Sales Navigator** | Search people by title, company and country; message them | About **$100 / user / month** | Manual use by sales only. **The agent must not scrape LinkedIn** (against its terms) |
+| **ZoomInfo** | Largest contact database | **Several thousand $ / year** | Expensive. Only if the volume justifies it |
+
+### B. Find real importers (who actually imports coffee, biscuits, chocolate)
+| Tool | What it gives | Rough price | Notes |
+|---|---|---|---|
+| **Volza / ImportGenius / Panjiva (S&P)** | Customs shipment records: who imported which product, from where, how much | About **$1,000–5,000+ / year** | **Strongest buyer signal.** Shows importers already buying these products. Volza covers many countries and Indian export data |
+| **Kompass** | Company directory by industry and country, with contacts | Pay per list or subscription | Good for distributors and wholesalers |
+| **TradeIndia / ExportersIndia / IndiaMART paid plans** | Buy leads from buyers posting needs | About **₹10,000–60,000 / year** | Active demand leads. Quality varies |
+| **Tradekey / go4WorldBusiness / EC21 premium** | International buy leads | About **$300–1,500 / year** | Active demand from abroad |
+
+### C. Better search and maps (more companies found per run)
+| Tool | What it gives | Rough price | Notes |
+|---|---|---|---|
+| **Google Places API** | Businesses by city and type, with website and phone | Pay per use (Google gives monthly free credit) | Much more complete than OpenStreetMap in many countries |
+| **Brave Search API / SerpAPI / Serper.dev** | Reliable web search results | About **$5–50 / month** at our volume | Replaces free SearXNG when free engines start limiting it |
+
+### D. Email checking (fewer bounces)
+| Tool | What it gives | Rough price | Notes |
+|---|---|---|---|
+| **ZeroBounce / NeverBounce / MillionVerifier** | Confirms whether a mailbox exists | About **$5–10 per 1,000 checks** (cheaper in bulk) | Alternative to Reacher if the server can't use port 25 |
+
+### E. Faster and smarter AI
+| Option | What it gives | Rough price | Notes |
+|---|---|---|---|
+| **Bigger server or separate agent VPS** (8 vCPU / 32 GB) | Run a larger AI model (`qwen2.5:7b`) and more work at once | About **$20–60 / month** (Hostinger/Hetzner range) | Keeps everything free and open-source otherwise |
+| **Claude API (Anthropic)** | Much better reading of names, job titles, products and buyer type; drafts first messages | Pay per use. Small models cost a few dollars per thousand pages | Only for pages the agent already fetched. Contacts still come from the website, never invented by AI |
+
+### Suggested upgrade path
+1. **Start (low cost):** Hunter.io or Apollo.io free/starter plan → add "find named contacts for this domain" to the agent (Priority 1 above).
+2. **Next:** one import-data tool (Volza or ImportGenius) for the top 3–5 target countries → the best list of real importers.
+3. **When volume grows:** Google Places API or a paid search API, and an email checker.
+4. **Later:** a separate agent server or the Claude API for better AI reading.
+
+---
+
+## 7. Change log
+
+| Date | Change |
+|---|---|
+| 1 Dec 2026 | First prototype (reference only, replaced) |
+| 3 Dec 2026 | Architecture written; version 0.1 built (agent, backend, frontend) |
+| 4–7 Dec 2026 | Reworked for the `kjs-prod` server; deployment guide, backups; code pushed to GitHub |
+| 9 Dec 2026 | All of the above pushed to branch `leads-v0.2-live-alerts-coffee`; PR #1 opened for deployment (browser fallback stays off; 15 code-review findings and the slow duplicate check are still open) |
+| 9 Dec 2026 | Fixed K1/K2 (coffee vocabulary, 6 languages), K3 (one city per line), K5 (OpenStreetMap error pages), K6 (unrequested buyer types → Review queue) |
+| 9 Dec 2026 | Priority-1 tests run with Playwright and coffee data (10 new browser tests, 19 agent test cases) plus a real Australia search; found K3–K6 |
+| 9 Dec 2026 | E2E test plan written (3 priorities, instant-coffee data in 11 countries); product-vocabulary gap K1/K2 found |
+| 9 Dec 2026 | Fixed 6 code-review problems (browser crash, WebSocket security, file size limits, slow-website hold-up, missed alerts, midnight date filter) |
+| 9 Dec 2026 | Leads sent one by one as soon as found; browser pop-up alerts for hot leads |
+| 9 Dec 2026 | Playwright browser fallback for JavaScript websites (off on the server by default) |
+| 9 Dec 2026 | Auto-refresh of lead lists; "Date found" filter and column; this status file created; contact-roles plan and paid-tools list added |

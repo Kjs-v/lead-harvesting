@@ -2,7 +2,7 @@
 import { createHash, createHmac } from "node:crypto";
 import { E2E } from "../playwright.config";
 
-async function agentPost(path: string, payload: unknown) {
+export async function agentPost(path: string, payload: unknown) {
   const body = JSON.stringify(payload);
   const ts = Math.floor(Date.now() / 1000);
   const msg = `${ts}.POST.${path}.${createHash("sha256").update(body).digest("hex")}`;

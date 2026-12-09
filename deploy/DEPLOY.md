@@ -210,6 +210,25 @@ The AI is capped at **1 CPU core and 3 GB**, so the main website always keeps th
 
 Watch for a day with `docker stats --no-stream` and `free -h`. If the main website gets slow, turn the AI off again: put the `# ` back on both lines, then run `docker compose up -d --remove-orphans`.
 
+## Turning on the browser for JavaScript websites (later, optional)
+
+Some company websites show their email and phone only after JavaScript runs, so the normal fast read sees nothing. The agent can then open **up to 2 pages** of that site in a headless Chromium browser. It only does this when the fast read found **no email or phone**, one page at a time, with the same robots.txt and politeness rules.
+
+It needs about **500 MB more memory** while it runs. Check `free -h` first: **available** should be at least 2 GB.
+
+```bash
+cd /opt/kjs-leads/deploy
+nano .env        # remove the "# " in front of these two lines:
+                 #   AGENT_BROWSER=1
+                 #   AGENT_MEM_LIMIT=1280m
+docker compose up -d --build agent      # rebuilds the agent with the browser, about 300 MB download, one time
+docker compose logs agent | grep -i browser
+```
+
+The log line `Browser: on` means it's ready. The first time a site needs it, you'll also see `Browser fallback started (Chromium)`.
+
+To turn it off: set `AGENT_BROWSER=0`, then run `docker compose up -d --build agent`.
+
 ## Everyday commands
 
 Always run these inside `/opt/kjs-leads/deploy`:

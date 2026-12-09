@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { E2E } from "../playwright.config";
+import { agentPost } from "./global-setup";
 
 async function login(page: Page, token = E2E.token) {
   await page.goto("/");
@@ -201,5 +202,88 @@ test.describe("block list and reports", () => {
     await page.getByRole("tab", { name: "Reports" }).click();
     await expect(page.locator(".ld-stat", { hasText: "New leads" })).toContainText("3");
     await expect(page.locator(".ld-card", { hasText: "By country" })).toContainText("GH");
+  });
+});
+
+test.describe("alerts", () => {
+  test("a new buyer request pops up a browser notification; old leads do not", async ({ page }) => {
+    await page.addInitScript(() => {
+      const shown: { title: string; body?: string }[] = [];
+      (window as unknown as { __shown: typeof shown }).__shown = shown;
+      class FakeNotification {
+        static permission = "default";
+        static async requestPermission() { FakeNotification.permission = "granted"; return "granted"; }
+        onclick: (() => void) | null = null;
+        constructor(title: string, opts?: { body?: string }) { shown.push({ title, body: opts?.body }); }
+        close() {}
+      }
+      Object.defineProperty(window, "Notification", { value: FakeNotification });
+    });
+    await page.clock.install();
+    await login(page);
+    await page.getByRole("button", { name: "🔕 Turn on alerts" }).click();
+    await expect(page.getByRole("button", { name: "🔔 Alerts on" })).toBeVisible();
+    await page.clock.runFor(31_000);
+    expect(await page.evaluate(() => (window as unknown as { __shown: unknown[] }).__shown)).toEqual([]); // seeded leads are old
+
+    await agentPost("/internal/agent/leads", { leads: [{
+      external_key: "e2e:dubai", source: "web_search", kind: "active_demand", name: "Dubai Coffee Buyers LLC",
+      website: "https://dubaicoffee-e2e.ae", country: "AE", buyer_type: "importer", products: ["instant coffee"], units: ["unit1"],
+      requirement: "Need instant coffee powder, 1 container", contacts: [{ email: "buy@dubaicoffee-e2e.ae", email_badge: "likely" }],
+    }] });
+    await page.clock.runFor(31_000);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __shown: { title: string; body: string }[] }).__shown))
+      .toEqual([{ title: "🔥 New buyer request", body: "Dubai Coffee Buyers LLC · AE · instant coffee" }]);
+  });
+});
+
+test.describe("review fixes", () => {
+  test("a buyer request still pops up when 300 other leads arrive right after it", async ({ page }) => {
+    await page.addInitScript(() => {
+      const shown: { title: string; body?: string }[] = [];
+      (window as unknown as { __shown: typeof shown }).__shown = shown;
+      class FakeNotification {
+        static permission = "granted";
+        static async requestPermission() { return "granted"; }
+        onclick: (() => void) | null = null;
+        constructor(title: string, opts?: { body?: string }) { shown.push({ title, body: opts?.body }); }
+        close() {}
+      }
+      Object.defineProperty(window, "Notification", { value: FakeNotification });
+    });
+    await page.clock.install();
+    await login(page);
+    await page.getByRole("button", { name: /Turn on alerts|Alerts on/ }).click();
+    await expect(page.getByRole("button", { name: "🔔 Alerts on" })).toBeVisible();
+    await page.clock.runFor(31_000);
+    await page.evaluate(() => { (window as unknown as { __shown: unknown[] }).__shown.length = 0; });
+
+    await agentPost("/internal/agent/leads", { leads: [{
+      external_key: "e2e:cairo", source: "web_search", kind: "active_demand", name: "Cairo Wafer Importers",
+      website: "https://cairowafer-e2e.eg", country: "EG", buyer_type: "importer", products: ["wafers"], units: ["unit2"],
+      requirement: "Need cream wafers, 2 containers", contacts: [{ email: "buy@cairowafer-e2e.eg", email_badge: "likely" }],
+    }] });
+    const word = (i: number) => Array.from({ length: 3 }, (_, k) => "bcdfghjklmnpqrstvwxz"[(i * 7 + k * 13 + i * k) % 20]).join("");
+    for (let batch = 0; batch < 2; batch++) {
+      await agentPost("/internal/agent/leads", { leads: Array.from({ length: 150 }, (_, j) => {
+        const i = batch * 150 + j;
+        return { external_key: `e2e:bulk${i}`, source: "osm", kind: "prospect", name: `${word(i)}${i} ${word(i + 99)} ${i * 37}`,
+          country: "GH", buyer_type: "retailer", products: [], units: [], contacts: [] };
+      }) });
+    }
+    await page.clock.runFor(31_000);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __shown: { title: string; body: string }[] }).__shown))
+      .toEqual([{ title: "🔥 New buyer request", body: "Cairo Wafer Importers · EG · wafers" }]);
+  });
+
+  test("'Today' moves to the new day after midnight while the tab stays open", async ({ page }) => {
+    await page.clock.install({ time: new Date("2026-12-09T23:58:30+05:30") });
+    await login(page);
+    await page.getByLabel("Date found").selectOption("today");
+    const today = page.waitForRequest((r) => r.url().includes("/api/leads?") && r.url().includes("found_from=2026-12-08T18%3A30%3A00.000Z"));
+    await today;
+    const nextDay = page.waitForRequest((r) => r.url().includes("/api/leads?") && r.url().includes("found_from=2026-12-09T18%3A30%3A00.000Z"));
+    await page.clock.runFor(150_000); // past midnight India time; the minute refresh fires
+    await nextDay;
   });
 });

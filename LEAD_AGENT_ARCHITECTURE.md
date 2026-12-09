@@ -546,7 +546,7 @@ Where the first build differs from the design above, and why:
 | Celery + Redis workers | **One async Python process** (`python -m kjs_agent serve`) with a concurrency limit | Fewer moving parts on the agent VPS. Celery can be added if volume grows. |
 | Agent PostgreSQL + pgvector | **SQLite** file for agent state (processed companies, outbox) | Only needed for "similar companies" later. |
 | Dedupe and scoring on the agent | **On the website** (`service.ingest`) | The website holds all existing leads, feedback and block lists, so duplicates are caught against everything. |
-| Crawl4AI / Playwright | **httpx + BeautifulSoup** | Lighter. Sites that need JavaScript to show contacts are not read yet. |
+| Crawl4AI / Playwright | **httpx + BeautifulSoup**, plus an optional **Playwright** fallback (added 9 Dec 2026) | Lighter. The browser opens at most 2 pages of a site, only when the normal read found no email or phone (`AGENT_BROWSER=1`). |
 | Small + large AI models | **One model** (`qwen2.5:7b`), optional | Rules handle the first filter; AI refines only pages already fetched. |
 | Phase 1 sources: embassy lists, RSS | Embassy/fair/chamber lists through the generic **directory pages** source; **RSS not yet** | One source covers any list page or PDF the team provides. |
 | Deep email check (Reacher) | **Not yet**; top badge is "Likely" | Phase 3, needs port 25 on the agent VPS. |

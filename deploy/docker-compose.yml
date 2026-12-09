@@ -63,7 +63,10 @@ services:
     networks: [internal]          # no internet access
 
   agent:
-    build: ../agent
+    build:
+      context: ../agent
+      args:
+        WITH_BROWSER: ${AGENT_BROWSER:-0}    # 1 = include the headless browser for JavaScript websites
     restart: always
     environment:
       AGENT_WEBSITE_URL: http://backend:8000
@@ -78,10 +81,12 @@ services:
       AGENT_MAX_QUERIES_PER_RUN: ${AGENT_MAX_QUERIES_PER_RUN:-12}
       AGENT_RECHECK_DAYS: ${AGENT_RECHECK_DAYS:-30}
       AGENT_POLL_SECONDS: ${AGENT_POLL_SECONDS:-60}
+      AGENT_BROWSER: ${AGENT_BROWSER:-0}
+      AGENT_BROWSER_PAGES: ${AGENT_BROWSER_PAGES:-2}
     volumes:
       - agent-data:/data
     depends_on: [backend, searxng]
-    mem_limit: 768m
+    mem_limit: ${AGENT_MEM_LIMIT:-768m}                   # use 1280m when AGENT_BROWSER=1
     cpus: 0.75
     networks: [internal, egress]
 

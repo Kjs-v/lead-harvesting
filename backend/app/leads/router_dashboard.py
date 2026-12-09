@@ -25,7 +25,7 @@ def _visible(q, user: StaffUser):
 
 
 def _filtered(user: StaffUser, category, status, country, unit, product, buyer_type, min_score, verified_only,
-              in_review, assigned_to, task_id, q, follow_up_due):
+              in_review, assigned_to, task_id, q, follow_up_due, found_from=None, found_to=None):
     s = _visible(select(Company), user)
     if category:
         s = s.where(Company.category == category)
@@ -51,6 +51,12 @@ def _filtered(user: StaffUser, category, status, country, unit, product, buyer_t
         s = s.where(Company.id.in_(select(Evidence.company_id).where(Evidence.task_id == task_id)))
     if follow_up_due:
         s = s.where(Company.follow_up_at <= datetime.now(timezone.utc))
+    # When the lead first came in. found_to is exclusive. Times are compared in UTC.
+    utc = lambda d: d.astimezone(timezone.utc) if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    if found_from:
+        s = s.where(Company.created_at >= utc(found_from))
+    if found_to:
+        s = s.where(Company.created_at < utc(found_to))
     if q:
         like = f"%{q.lower()}%"
         s = s.where(or_(func.lower(Company.name).like(like), func.lower(Company.domain).like(like), func.lower(Company.city).like(like),
@@ -65,10 +71,11 @@ def _filters(
     product: str | None = Query(None, max_length=100), buyer_type: str | None = None, min_score: int | None = Query(None, ge=0, le=100),
     verified_only: bool = False, in_review: bool = False, assigned_to: str | None = None, task_id: int | None = None,
     q: str | None = Query(None, max_length=200), follow_up_due: bool = False,
+    found_from: datetime | None = None, found_to: datetime | None = None,
 ):
     return dict(category=category, status=status, country=country, unit=unit, product=product, buyer_type=buyer_type,
                 min_score=min_score, verified_only=verified_only, in_review=in_review, assigned_to=assigned_to,
-                task_id=task_id, q=q, follow_up_due=follow_up_due)
+                task_id=task_id, q=q, follow_up_due=follow_up_due, found_from=found_from, found_to=found_to)
 
 
 def _get(db: Session, user: StaffUser, company_id: int) -> Company:
@@ -102,7 +109,7 @@ def export_csv(f: dict = Depends(_filters), db: Session = Depends(get_db), user:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["Company", "Category", "Score", "Status", "Buyer type", "Country", "City", "Website", "Products", "Units",
-                "Contact names", "Emails", "Phones", "WhatsApp", "Requirement", "Found on", "Assigned to"])
+                "Contact names", "Emails", "Phones", "WhatsApp", "Requirement", "Found on", "Assigned to", "Date found (UTC)"])
     for c in rows:
         live = [x for x in c.contacts if x.dead_reason is None]
         w.writerow([cell(v) for v in [
@@ -112,7 +119,8 @@ def export_csv(f: dict = Depends(_filters), db: Session = Depends(get_db), user:
             "; ".join(f"{x.phone_e164} [{x.phone_badge}]" for x in live if x.phone_e164),
             "; ".join(x.phone_e164 for x in live if x.whatsapp and x.phone_e164),
             " | ".join(e.requirement for e in c.evidence if e.requirement)[:1000],
-            " ".join(e.url for e in c.evidence if e.url)[:1000], c.assigned_to]])
+            " ".join(e.url for e in c.evidence if e.url)[:1000], c.assigned_to,
+            c.created_at.strftime("%Y-%m-%d %H:%M") if c.created_at else ""]])
     return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="leads.csv"'})
 

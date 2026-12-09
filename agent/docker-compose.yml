@@ -4,7 +4,10 @@
 # Image tags: pin exact versions after the first successful deploy (docker image ls), then update monthly.
 services:
   agent:
-    build: .
+    build:
+      context: .
+      args:
+        WITH_BROWSER: ${AGENT_BROWSER:-0}    # 1 = include the headless browser for JavaScript websites
     restart: always
     env_file: .env
     environment:
@@ -13,7 +16,7 @@ services:
     volumes:
       - agent-data:/data
     depends_on: [searxng, ollama]
-    mem_limit: 1g
+    mem_limit: ${AGENT_MEM_LIMIT:-1536m}
     networks: [internal, egress]
 
   searxng:
