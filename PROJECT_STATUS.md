@@ -1,6 +1,6 @@
 # KJS Lead Agent: Project Status and Roadmap
 
-**Last updated:** 9 Dec 2026
+**Last updated:** 9 Dec 2026 (PR #1: https://github.com/Kjs-v/lead-harvesting/pull/1)
 
 This file says what has been built, what is planned, and which paid tools could make the system better later. Update it whenever the project changes. The full technical design is in [LEAD_AGENT_ARCHITECTURE.md](LEAD_AGENT_ARCHITECTURE.md). How to run it is in [README.md](README.md). How to deploy it is in [deploy/DEPLOY.md](deploy/DEPLOY.md).
 
@@ -239,6 +239,7 @@ Ordered roughly by value for KJS. **Prices are rough and change often. Check the
 | 1 Dec 2026 | First prototype (reference only, replaced) |
 | 3 Dec 2026 | Architecture written; version 0.1 built (agent, backend, frontend) |
 | 4–7 Dec 2026 | Reworked for the `kjs-prod` server; deployment guide, backups; code pushed to GitHub |
+| 9 Dec 2026 | All of the above pushed to branch `leads-v0.2-live-alerts-coffee`; PR #1 opened for deployment (browser fallback stays off; 15 code-review findings and the slow duplicate check are still open) |
 | 9 Dec 2026 | Fixed K1/K2 (coffee vocabulary, 6 languages), K3 (one city per line), K5 (OpenStreetMap error pages), K6 (unrequested buyer types → Review queue) |
 | 9 Dec 2026 | Priority-1 tests run with Playwright and coffee data (10 new browser tests, 19 agent test cases) plus a real Australia search; found K3–K6 |
 | 9 Dec 2026 | E2E test plan written (3 priorities, instant-coffee data in 11 countries); product-vocabulary gap K1/K2 found |
