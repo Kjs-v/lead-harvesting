@@ -239,6 +239,7 @@ Ordered roughly by value for KJS. **Prices are rough and change often. Check the
 | 1 Dec 2026 | First prototype (reference only, replaced) |
 | 3 Dec 2026 | Architecture written; version 0.1 built (agent, backend, frontend) |
 | 4–7 Dec 2026 | Reworked for the `kjs-prod` server; deployment guide, backups; code pushed to GitHub |
+| 9 Dec 2026 | Server stress test added (`deploy/stress.sh`): separate throwaway copy with its own database, 20k Agglomerated/Spray-Dried Instant Coffee leads across ~90 countries, same CPU/memory limits as the real Leads; also times kjsindia.com during the test. Results to be recorded here |
 | 9 Dec 2026 | All of the above pushed to branch `leads-v0.2-live-alerts-coffee`; PR #1 opened for deployment (browser fallback stays off; 15 code-review findings and the slow duplicate check are still open) |
 | 9 Dec 2026 | Fixed K1/K2 (coffee vocabulary, 6 languages), K3 (one city per line), K5 (OpenStreetMap error pages), K6 (unrequested buyer types → Review queue) |
 | 9 Dec 2026 | Priority-1 tests run with Playwright and coffee data (10 new browser tests, 19 agent test cases) plus a real Australia search; found K3–K6 |
