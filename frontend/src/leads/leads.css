@@ -89,3 +89,7 @@
 .ld-login button { background: var(--ld-acc); color: var(--ld-acc-ink); border-color: var(--ld-acc); }
 @media (max-width: 640px) { .ld-app { padding: 12px; } .ld-filters input { width: 100%; } .ld-filters label { flex: 1 1 45%; } }
 .ld-signout { position: fixed; top: 12px; right: 16px; font: 13px system-ui, sans-serif; padding: 5px 10px; border-radius: 6px; border: 1px solid #8a948f; background: transparent; color: inherit; cursor: pointer; }
+
+.ld-nowrap { white-space: nowrap; }
+.ld-alerts { font-size: 12px; padding: 3px 10px; }
+.ld-alerts.on { color: var(--ld-good); }

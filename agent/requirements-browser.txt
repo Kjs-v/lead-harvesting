@@ -1,0 +1,2 @@
+# Optional: headless browser for JavaScript websites (AGENT_BROWSER=1).
+playwright==1.65.3

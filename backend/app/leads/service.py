@@ -168,7 +168,15 @@ def ingest(db: Session, item: LeadIn) -> str:
         db.flush()
         return "skipped"
     if created:
-        company.in_review = bool(task and company.score < task.min_score) or fuzzy is not None
+        # A prospect whose buyer type the task didn't ask for (or couldn't be worked out) goes to Review, not to sales.
+        # Buyer requests are never held back: someone asking to buy is worth a look whatever they are.
+        wanted = set(task.buyer_types or []) if task else set()
+        off_type = bool(wanted) and item.kind == "prospect" and company.buyer_type not in wanted
+        company.in_review = bool(task and company.score < task.min_score) or fuzzy is not None or off_type
+        if off_type:
+            company.score_reasons = [*company.score_reasons,
+                                     f"review: buyer type '{(company.buyer_type or 'unknown').replace('_', ' ')}' "
+                                     f"is not one this task asked for ({', '.join(sorted(wanted)).replace('_', ' ')})"]
     return "added" if created else "merged"
 
 

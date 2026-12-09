@@ -142,3 +142,40 @@ def test_reports_and_status(client):
 def test_bad_ingest_input_rejected(client):
     r = agent_call(client, "POST", "/internal/agent/leads", {"leads": [lead("b:1", website="javascript:alert(1)")]})
     assert r.status_code == 422
+
+
+def test_found_date_filter(client):
+    from datetime import datetime, timedelta, timezone
+    agent_call(client, "POST", "/internal/agent/leads", {"leads": [lead("d:1")]})
+    now = datetime.now(timezone.utc)
+    iso = lambda d: d.isoformat()
+    assert client.get("/api/leads", params={"found_from": iso(now - timedelta(hours=1)), "found_to": iso(now + timedelta(hours=1))}).json()["total"] == 1
+    assert client.get("/api/leads", params={"found_from": iso(now + timedelta(hours=1))}).json()["total"] == 0
+    assert client.get("/api/leads", params={"found_to": iso(now - timedelta(hours=1))}).json()["total"] == 0
+    # A browser in India sends its local midnight with an offset; it must still match.
+    ist = timezone(timedelta(hours=5, minutes=30))
+    assert client.get("/api/leads", params={"found_from": iso((now - timedelta(hours=1)).astimezone(ist))}).json()["total"] == 1
+    assert "Date found (UTC)" in client.get("/api/leads/export.csv").text
+
+
+def test_k6_unrequested_buyer_types_go_to_review(client):
+    task = {**TASK, "name": "Coffee AU", "products": ["Spray-Dried Instant Coffee"], "units": ["unit1"], "countries": ["AU"],
+            "buyer_types": ["importer", "distributor", "retail_chain", "brand"], "min_score": 0}
+    tid = client.post("/api/leads/tasks", json=task).json()["id"]
+    common = {"task_id": tid, "country": "AU", "products": ["instant coffee"], "units": ["unit1"]}
+    agent_call(client, "POST", "/internal/agent/leads", {"leads": [
+        lead("k6:imp", name="Sydney Coffee Importers", website="https://sci.example", buyer_type="importer",
+             contacts=[{"email": "buy@sci.example", "email_badge": "likely"}], **common),
+        lead("k6:cafe", name="Cibo Espresso", website="https://cibo.example", buyer_type="horeca",
+             contacts=[{"email": "info@cibo.example", "email_badge": "likely"}], **common),
+        lead("k6:unk", name="Scenovia", website="https://scenovia.example", buyer_type=None,
+             contacts=[{"email": "hello@scenovia.example", "email_badge": "likely"}], **common),
+        lead("k6:rfq", kind="active_demand", name="Harbour Hotel Group", website="https://harbour.example", buyer_type="horeca",
+             requirement="RFQ instant coffee sticks", contacts=[{"email": "rfq@harbour.example", "email_badge": "likely"}], **common),
+    ]})
+    names = lambda **p: {c["name"] for c in client.get("/api/leads", params=p).json()["items"]}
+    assert names() >= {"Sydney Coffee Importers", "Harbour Hotel Group"}       # wanted type, and a buyer request
+    assert not names() & {"Cibo Espresso", "Scenovia"}
+    assert names(in_review=True) >= {"Cibo Espresso", "Scenovia"}
+    cafe = next(c for c in client.get("/api/leads", params={"in_review": True}).json()["items"] if c["name"] == "Cibo Espresso")
+    assert any("buyer type 'horeca' is not one this task asked for" in r for r in cafe["score_reasons"])

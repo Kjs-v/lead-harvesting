@@ -49,7 +49,10 @@ function TaskForm({ initial, onSaved, onCancel }: { initial: Task; onSaved: () =
       <label>Name<input required value={t.name} onChange={(e) => set({ name: e.target.value })} placeholder="Wafer importers – West Africa" /></label>
       <label>Products (comma separated)<ListInput value={t.products} onChange={(v) => set({ products: v })} placeholder="wafers, biscuits, chocolate" /></label>
       <label>Countries (2-letter codes)<ListInput value={t.countries} onChange={(v) => set({ countries: v })} placeholder="NG, GH, CI, KE" /></label>
-      <label>Cities for map search<ListInput value={t.locations} onChange={(v) => set({ locations: v })} placeholder="Lagos, Nigeria" /></label>
+      {/* One city per line: "Lagos, Nigeria" is one place, so commas can't separate cities. */}
+      <label>Cities for map search (one per line)
+        <ListInput multiline rows={3} value={t.locations} onChange={(v) => set({ locations: v })} placeholder={"Lagos, Nigeria\nKano, Nigeria"} />
+      </label>
       <label>Search languages<ListInput value={t.languages} onChange={(v) => set({ languages: v })} placeholder="en, fr, ar" /></label>
       <fieldset><legend>Unit</legend>
         {["unit1", "unit2"].map((u) => <label key={u} className="ld-check"><input type="checkbox" checked={t.units.includes(u as "unit1")} onChange={() => toggle("units", u)} /> {u === "unit1" ? "Unit 1 (stick packs, coffee, beverages)" : "Unit 2 (biscuits, wafers, chocolate, cakes)"}</label>)}

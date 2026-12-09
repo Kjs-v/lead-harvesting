@@ -264,3 +264,326 @@ def test_fake_demo_numbers_dropped():
     assert not looks_fake("8031234567".replace("1234567", "1294537"))
     assert to_e164("+2348123456789", None) is None and to_e164("+2348157794433", None) == "+2348157794433"
     assert whatsapp_number("https://wa.me/2348101234567") is None
+
+
+class FakeRenderer:
+    """Stands in for the headless browser: returns 'rendered' HTML for known URLs and records what was opened."""
+    def __init__(self, pages):
+        self.pages, self.opened = pages, []
+
+    async def render(self, url):
+        from kjs_agent.fetch import Page
+        self.opened.append(url)
+        html = self.pages.get(url)
+        return Page(url=url, status=200, content_type="text/html", body=html.encode()) if html else None
+
+
+JS_HOME = """<html><head><title>Sydney Coffee Traders</title></head><body><div id="root"></div>
+<script src="/app.js"></script></body></html>"""
+
+
+@respx.mock
+async def test_browser_fallback_reads_javascript_site():
+    respx.get("https://jscoffee.example/robots.txt").respond(404)
+    respx.get("https://jscoffee.example/").respond(200, html=JS_HOME)
+    ctx = Ctx(Fetcher(AgentConfig(per_domain_delay=0), guard=_allow))
+    ctx.renderer = FakeRenderer({
+        "https://jscoffee.example/": '<title>Sydney Coffee Traders</title><p>Importer of instant coffee powder</p>'
+                                      '<a href="/contact">Contact</a>',
+        "https://jscoffee.example/contact": '<p>Purchasing: buying@jscoffee.example, +61 2 9374 4000</p>',
+    })
+    task = {"id": 1, "products": ["instant coffee"], "buyer_types": ["importer"], "countries": ["AU"]}
+    f = Finding(source="web_search", external_id="jscoffee.example", name="Sydney Coffee", website="https://jscoffee.example/")
+    lead = await enrich(f, task, ctx)
+    assert ctx.renderer.opened == ["https://jscoffee.example/", "https://jscoffee.example/contact"]
+    assert lead and "buying@jscoffee.example" in {c.get("email") for c in lead["contacts"]}
+    assert "+61293744000" in {c.get("phone") for c in lead["contacts"]}
+    await ctx.fetcher.close()
+
+
+@respx.mock
+async def test_browser_not_used_when_plain_read_finds_contacts():
+    respx.get("https://bellofoods.ng/robots.txt").respond(404)
+    respx.get("https://bellofoods.ng/").respond(200, html=HOME)
+    respx.get("https://bellofoods.ng/contact-us").respond(200, html=CONTACT)
+    respx.get("https://bellofoods.ng/about").respond(200, html="<p>About</p>")
+    ctx = Ctx(Fetcher(AgentConfig(per_domain_delay=0), guard=_allow))
+    ctx.renderer = FakeRenderer({})
+    f = Finding(source="web_search", external_id="bellofoods.ng", name="Bello", website="https://bellofoods.ng/")
+    await enrich(f, {"id": 1, "products": ["wafers"], "countries": ["NG"]}, ctx)
+    assert ctx.renderer.opened == []
+    await ctx.fetcher.close()
+
+
+async def test_renderer_without_playwright_turns_itself_off(monkeypatch):
+    import builtins
+    from kjs_agent.browser import Renderer
+    real_import = builtins.__import__
+
+    def no_playwright(name, *a, **k):
+        if name.startswith("playwright"):
+            raise ImportError(name)
+        return real_import(name, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", no_playwright)
+    r = Renderer(Fetcher(AgentConfig(per_domain_delay=0), guard=_allow))
+    assert await r.render("https://example.org/") is None and "not installed" in r.disabled_reason
+    await r.fetcher.close()
+
+
+async def test_leads_are_sent_as_soon_as_ready_and_kept_if_website_down(monkeypatch):
+    from kjs_agent.main import LiveSender
+    from kjs_agent.pipeline import run as run_mod
+
+    class Src:
+        name = "src"
+
+        async def find(self, task, ctx):
+            return [Finding(source="src", external_id=str(i), name=f"Buyer {i}", phones=[f"+23324129453{i}"], country="GH")
+                    for i in range(3)]
+
+    class Site:
+        def __init__(self):
+            self.calls, self.down = [], False
+
+        async def send_leads(self, leads):
+            if self.down:
+                raise ConnectionError("website down")
+            self.calls.append([l["name"] for l in leads])
+            return {l["external_key"]: "added" for l in leads}
+
+    monkeypatch.setattr(run_mod, "CONNECTORS", {"src": Src()})
+    ctx, site = Ctx(None), Site()
+    sender = LiveSender(ctx, site)
+    res = await run_task({"id": 1, "sources": ["src"], "products": []}, ctx, on_lead=sender.add)
+    assert len(res.leads) == 3
+    assert len(site.calls) == 3 and all(len(c) == 1 for c in site.calls)  # one send per lead, during the run
+    assert set(sender.outcomes.values()) == {"added"} and ctx.store.outbox_size() == 0
+
+    # Website down: leads wait in the outbox, no retry storm, and go out on the forced end-of-run send.
+    ctx2, site2 = Ctx(None), Site()
+    site2.down = True
+    sender2 = LiveSender(ctx2, site2)
+    await run_task({"id": 2, "sources": ["src"], "products": []}, ctx2, on_lead=sender2.add)
+    assert ctx2.store.outbox_size() == 3 and site2.calls == []
+    site2.down = False
+    await sender2.flush(force=True)
+    assert ctx2.store.outbox_size() == 0 and site2.calls == [["Buyer 0", "Buyer 1", "Buyer 2"]]
+
+
+async def test_browser_crash_does_not_lose_leads_and_turns_off_after_repeats(monkeypatch):
+    from kjs_agent.browser import MAX_CRASHES, Renderer
+
+    class DeadBrowser:
+        def is_connected(self):
+            return False
+
+        async def new_context(self, **kw):
+            raise RuntimeError("Target page, context or browser has been closed")
+
+    r = Renderer(Fetcher(AgentConfig(per_domain_delay=0), guard=_allow))
+    r._browser = DeadBrowser()
+
+    async def started():
+        return r.disabled_reason is None
+    monkeypatch.setattr(r, "_ensure", started)
+    for _ in range(MAX_CRASHES):
+        assert await r.render("https://example.org/") is None  # no exception escapes, so the lead is kept
+    assert "crashed" in r.disabled_reason
+    await r.fetcher.close()
+
+
+async def test_slow_website_does_not_hold_up_workers(monkeypatch):
+    import time as _time
+    from kjs_agent.main import LiveSender
+    from kjs_agent.pipeline import run as run_mod
+
+    class Src:
+        name = "src"
+
+        async def find(self, task, ctx):
+            return [Finding(source="src", external_id=str(i), name=f"Buyer {i}", phones=[f"+23324129453{i}"], country="GH")
+                    for i in range(4)]
+
+    class SlowSite:
+        sent = 0
+
+        async def send_leads(self, leads):
+            await asyncio.sleep(0.3)
+            SlowSite.sent += len(leads)
+            return {l["external_key"]: "added" for l in leads}
+
+    monkeypatch.setattr(run_mod, "CONNECTORS", {"src": Src()})
+    ctx = Ctx(None)
+    ctx.cfg.concurrency = 1
+    sender = LiveSender(ctx, SlowSite())
+    t = _time.monotonic()
+    await run_task({"id": 1, "sources": ["src"], "products": []}, ctx, on_lead=sender.add)
+    await sender.flush(force=True)
+    assert _time.monotonic() - t < 1.0  # before the fix: 4 x 0.3 s, one send per worker slot
+    assert SlowSite.sent == 4 and ctx.store.outbox_size() == 0
+
+
+# ---- Real headless browser against a local test server (skipped if Playwright is not installed) ----
+
+def _local_server(routes: dict[str, tuple[str, bytes]]):
+    import http.server
+    import threading
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            ctype, body = routes.get(self.path, ("text/plain", None))
+            if body is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+async def test_real_browser_blocks_websockets_and_oversized_files():
+    pytest.importorskip("playwright")
+    import socket
+    from kjs_agent.browser import Renderer
+
+    # Something "internal" the page will try to reach by WebSocket: must never get a connection.
+    trap = socket.socket()
+    trap.bind(("127.0.0.1", 0))
+    trap.listen()
+    trap.setblocking(False)
+    trap_port = trap.getsockname()[1]
+
+    page = f"""<html><head><title>start</title></head><body><p id="c">no contacts yet</p>
+<script>try {{ new WebSocket("ws://127.0.0.1:{trap_port}/x"); }} catch (e) {{}}</script>
+<script src="/big.js"></script>
+<script>document.getElementById("c").textContent = "Email: buying@jsfoods.example";</script>
+</body></html>""".encode()
+    big = b"document.title='BIG RAN';" + b"/*" + b"x" * 2_000_000 + b"*/"
+    srv = _local_server({"/": ("text/html", page), "/big.js": ("application/javascript", big)})
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    async def only_test_server(url):  # stands in for the public-address guard: allows only the test server
+        if not url.startswith(base):
+            raise BlockedURL("not allowed in test")
+
+    r = Renderer(Fetcher(AgentConfig(per_domain_delay=0), guard=only_test_server), timeout_seconds=15, max_bytes=500_000)
+    try:
+        got = await r.render(base + "/")
+        if got is None and r.disabled_reason:
+            pytest.skip(r.disabled_reason)
+        assert got is not None
+        assert "buying@jsfoods.example" in got.text   # page scripts still run
+        assert "BIG RAN" not in got.text              # the 2 MB script was refused (limit 500 kB)
+        with pytest.raises(BlockingIOError):
+            trap.accept()                             # no WebSocket connection was made
+    finally:
+        await r.close()
+        await r.fetcher.close()
+        srv.shutdown()
+        trap.close()
+
+
+# ---- P1-08 / P1-14: instant coffee (E2E_TEST_PLAN.md) ----
+
+COFFEE_PAGES = [  # (country, page text): all are real buyers of instant coffee, written the way websites write it
+    ("AE", "Gulf Soluble Coffee Trading LLC is an importer of instant coffee (agglomerated and freeze-dried) for the GCC."),
+    ("GB", "Thames Beverage Imports: spray dried instant coffee wholesaler, own label and catering packs."),
+    ("AU", "Sydney distributor of instant coffee and soluble coffee for supermarkets."),
+    ("SA", "شركة الرياض لتوزيع القهوة: موزع قهوة سريعة الذوبان في المملكة"),
+    ("DE", "Hamburg Kaffee Import GmbH – Großhandel für löslichen Kaffee und Instantkaffee."),
+    ("MA", "Casablanca Distribution: distributeur de café soluble au Maroc."),
+    ("TR", "İstanbul Hazır Kahve İthalat: hazır kahve ithalatçısı."),
+    ("MX", "Distribuidora Café México: distribuidor de café soluble secado por aspersión."),
+]
+
+
+@pytest.mark.parametrize("product", ["Agglomerated Instant Coffee", "Spray-Dried Instant Coffee"])
+@pytest.mark.parametrize("country,text", COFFEE_PAGES, ids=[c for c, _ in COFFEE_PAGES])
+def test_p1_08_instant_coffee_pages_match(product, country, text):
+    c = classify(text, {"products": [product], "buyer_types": ["importer", "distributor", "wholesaler"]})
+    assert c.matches and c.units == ["unit1"], c.reasons
+
+
+def test_p1_08_exact_product_phrase_matches_today():
+    # What works today: the page uses the task's exact phrase.
+    c = classify("We import agglomerated instant coffee.", {"products": ["Agglomerated Instant Coffee"]})
+    assert c.matches
+
+
+@respx.mock
+async def test_p1_14_instant_coffee_manufacturer_is_dropped():
+    respx.get("https://melbournecoffee.example/robots.txt").respond(404)
+    respx.get("https://melbournecoffee.example/").respond(200, html=(
+        "<title>Melbourne Coffee Roasters</title><p>We manufacture instant coffee in our own factory. "
+        "Email sales@melbournecoffee.example</p>"))
+    ctx = Ctx(Fetcher(AgentConfig(per_domain_delay=0), guard=_allow))
+    f = Finding(source="web_search", external_id="melbournecoffee.example", name="Melbourne Coffee Roasters",
+                website="https://melbournecoffee.example/", country="AU")
+    task = {"id": 4, "products": ["coffee"], "buyer_types": ["importer", "distributor", "retail_chain"], "countries": ["AU"]}
+    assert await enrich(f, task, ctx) is None
+    await ctx.fetcher.close()
+
+
+def test_k1_coffee_labels_and_spellings():
+    sdc = {"products": ["Spray-Dried Instant Coffee"]}
+    # Named on the page -> labelled with the specific product; hyphen or space both work.
+    for text in ("We stock spray dried instant coffee.", "We stock spray-dried coffee.", "Café atomisé en vrac"):
+        c = classify(text, sdc)
+        assert c.matches and "spray-dried instant coffee" in c.products and c.units == ["unit1"], text
+    # Only the general words -> still a match, but labelled "instant coffee", not "spray-dried".
+    c = classify("Distributor of instant coffee in Sydney", sdc)
+    assert c.matches and "instant coffee" in c.products and "spray-dried instant coffee" not in c.products
+    # Not instant coffee at all -> no match.
+    assert not classify("Specialty coffee shop and roastery, espresso beans", sdc).matches
+    assert not classify("We sell wafers and biscuits", {"products": ["Agglomerated Instant Coffee"]}).matches
+    # A typed name that contains a known product uses its vocabulary ("Instant Coffee Powder" -> instant coffee).
+    assert classify("Importateur de café soluble", {"products": ["Instant Coffee Powder"]}).matches
+    assert not classify("Specialty coffee shop and roastery", {"products": ["Instant Coffee Powder"]}).matches
+
+
+@respx.mock
+async def test_k5_osm_survives_error_pages_and_skips_only_the_failing_city(monkeypatch):
+    from kjs_agent.connectors import osm
+    from kjs_agent.fetch import asyncio as fetch_asyncio
+
+    async def no_sleep(_):
+        return None
+    monkeypatch.setattr(fetch_asyncio, "sleep", no_sleep)
+
+    def place(lat):
+        return [{"osm_type": "node", "boundingbox": [str(lat), str(lat + 1), "151", "152"], "address": {"country_code": "au"}}]
+    respx.get(osm.NOMINATIM, params={"q": "Sydney, Australia"}).respond(json=place(-34))
+    respx.get(osm.NOMINATIM, params={"q": "Melbourne, Australia"}).respond(json=place(-38))
+    sydney = {"elements": [{"type": "node", "id": 1, "tags": {"name": "Sydney Grocery Wholesale", "shop": "wholesale"}}]}
+    main, backup = osm.OVERPASS_SERVERS
+
+    def main_server(request):  # busy for Sydney, fine for nothing else
+        return httpx.Response(502)
+
+    def backup_server(request):
+        body = request.content.decode()
+        if "-34" in body:
+            return httpx.Response(200, json=sydney)  # Sydney works on the backup
+        return httpx.Response(200, html="<html><body>Error: runtime error: open64 failed</body></html>")  # Melbourne: error page
+    respx.post(main).mock(side_effect=main_server)
+    respx.post(backup).mock(side_effect=backup_server)
+
+    ctx = Ctx(Fetcher(AgentConfig(per_domain_delay=0), guard=_allow))
+    task = {"id": 4, "locations": ["Melbourne, Australia", "Sydney, Australia"], "buyer_types": ["wholesaler"]}
+    found = await osm.OSMConnector().find(task, ctx)
+    assert [f.name for f in found] == ["Sydney Grocery Wholesale"]  # Melbourne skipped, Sydney kept
+
+    # Every city failing is reported as a failed source, so the run report shows it.
+    with pytest.raises(RuntimeError, match="every city"):
+        await osm.OSMConnector().find({"id": 4, "locations": ["Melbourne, Australia"]}, ctx)
+    await ctx.fetcher.close()

@@ -52,6 +52,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export type LeadFilters = Partial<{
   category: string; status: string; country: string; unit: string; product: string; buyer_type: string;
   min_score: number; verified_only: boolean; in_review: boolean; q: string; task_id: number; follow_up_due: boolean;
+  found_from: string; found_to: string;
   sort: string; offset: number; limit: number;
 }>;
 

@@ -51,24 +51,42 @@ def parse_elements(elements: list[dict], fallback_country: str | None, fallback_
 class OSMConnector:
     name = "osm"
 
+    async def _overpass(self, q: str, ctx) -> list[dict]:
+        """Ask each Overpass server in turn. A busy server can answer "200 OK" with an HTML error page or a
+        timeout remark instead of data: that counts as a failure too, and the next server is tried."""
+        last: Exception | None = None
+        for server in OVERPASS_SERVERS:
+            try:
+                r = await ctx.fetcher.api("POST", server, delay=2.0, retries=1, data={"data": q}, timeout=90)
+                data = r.json()
+                remark = str(data.get("remark") or "")
+                if "runtime error" in remark.lower() or "timed out" in remark.lower():
+                    raise RuntimeError(f"Overpass: {remark[:200]}")
+                return data.get("elements", [])
+            except Exception as e:  # network error, 5xx, not JSON, server-side timeout
+                last = e
+                ctx.log(f"OpenStreetMap server {server} failed: {type(e).__name__}")
+        raise RuntimeError(f"all OpenStreetMap servers failed ({type(last).__name__})")
+
     async def find(self, task: dict, ctx) -> list[Finding]:
         out: list[Finding] = []
-        for loc in task.get("locations") or []:
-            r = await ctx.fetcher.api("GET", NOMINATIM, delay=1.1, params={"q": loc, "format": "jsonv2", "limit": 1, "addressdetails": 1})
-            hits = r.json()
-            if not hits:
-                ctx.log(f"OpenStreetMap: place not found: {loc}")
+        locations = task.get("locations") or []
+        failed: list[str] = []
+        for loc in locations:
+            try:  # one city failing must not lose the others
+                r = await ctx.fetcher.api("GET", NOMINATIM, delay=1.1, params={"q": loc, "format": "jsonv2", "limit": 1, "addressdetails": 1})
+                hits = r.json()
+                if not hits:
+                    ctx.log(f"OpenStreetMap: place not found: {loc}")
+                    continue
+                area = hits[0]
+                elements = await self._overpass(build_query(area, tags_for(task.get("buyer_types") or [])), ctx)
+            except Exception as e:
+                failed.append(loc)
+                ctx.log(f"OpenStreetMap: skipped {loc}: {type(e).__name__}: {e}"[:300])
                 continue
-            area = hits[0]
-            q = build_query(area, tags_for(task.get("buyer_types") or []))
-            r = None
-            for i, server in enumerate(OVERPASS_SERVERS):
-                try:
-                    r = await ctx.fetcher.api("POST", server, delay=2.0, retries=1, data={"data": q}, timeout=90)
-                    break
-                except Exception:
-                    if i == len(OVERPASS_SERVERS) - 1:
-                        raise
             country = (area.get("address") or {}).get("country_code")
-            out += parse_elements(r.json().get("elements", []), country, loc.split(",")[0].strip())
+            out += parse_elements(elements, country, loc.split(",")[0].strip())
+        if locations and len(failed) == len(locations):
+            raise RuntimeError(f"OpenStreetMap failed for every city: {', '.join(failed)}"[:500])
         return out

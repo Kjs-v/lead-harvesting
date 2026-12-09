@@ -8,6 +8,8 @@ set "LEADS_ADMIN_TOKEN=kjs-test-123"
 set "LEADS_DATABASE_URL=sqlite:///%LOCALAPPDATA:\=/%/kjs_leads_test.db"
 set "AGENT_STORE_PATH=%LOCALAPPDATA%\kjs_agent_test.db"
 set "AGENT_WEBSITE_URL=http://localhost:8000"
+rem Headless browser for JavaScript websites (needs: pip install -r agentequirements-browser.txt)
+set "AGENT_BROWSER=1"
 rem ========================================
 
 set "PY=%~dp0.venv\Scripts\python.exe"

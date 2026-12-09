@@ -14,6 +14,18 @@ PRODUCTS: dict[str, tuple[str | None, list[str]]] = {
     "cakes": ("unit2", ["cake", "cupcake", "gâteau", "gateau", "pastel", "kek", "كيك"]),
     "snacks": ("unit2", ["snack", "snacks", "aperitivo"]),
     "coffee": ("unit1", ["coffee", "café", "kaffee", "kahve", "قهوة", "3 in 1", "3-in-1", "instant coffee"]),
+    "instant coffee": ("unit1", [
+        "instant coffee", "soluble coffee", "café soluble", "café instantané", "café instantáneo", "café solúvel",
+        "löslicher kaffee", "löslichen kaffee", "instantkaffee", "hazır kahve", "çözünebilir kahve", "çözünür kahve",
+        "قهوة سريعة الذوبان", "قهوة فورية", "قهوة سريعة التحضير"]),
+    "agglomerated instant coffee": ("unit1", [
+        "agglomerated coffee", "agglomerated instant coffee", "granulated instant coffee", "granulated coffee",
+        "café aggloméré", "café soluble aggloméré", "café aglomerado", "café soluble aglomerado", "agglomerierter kaffee",
+        "aglomere kahve"]),
+    "spray-dried instant coffee": ("unit1", [
+        "spray dried coffee", "spray dried instant coffee", "spray dried soluble coffee", "café atomisé",
+        "séché par atomisation", "secado por aspersión", "secado por atomización", "sprühgetrockneter kaffee",
+        "sprühgetrocknet", "sprey kurutulmuş"]),
     "beverages": ("unit1", ["beverage", "drink", "boisson", "bebida", "getränk", "içecek", "مشروبات", "powdered drink"]),
     "malt drinks": ("unit1", ["malt drink", "malted", "malt beverage", "milo", "ovaltine", "horlicks"]),
     "stick packs": ("unit1", ["stick pack", "sachet"]),
@@ -34,6 +46,10 @@ BUYERS: dict[str, list[str]] = {
     "manufacturer": ["manufacturer", "manufacturing", "factory", "fabricant", "fabricante", "hersteller", "üretici",
                      "مصنع", "production plant"],
 }
+# A specific product also accepts pages that only use the general words for it (e.g. "instant coffee"),
+# because most buyer websites don't name the production method.
+FALLBACK: dict[str, str] = {"agglomerated instant coffee": "instant coffee", "spray-dried instant coffee": "instant coffee"}
+
 # Specific phrases only: generic words like "purchase" appear on almost every shop page.
 DEMAND_PHRASES = ["looking for supplier", "looking for suppliers", "we are looking for", "seeking supplier", "need supplier",
                   "rfq", "request for quotation", "buy request", "buying request", "want to buy", "wish to buy",
@@ -44,7 +60,8 @@ DEMAND_PHRASES = ["looking for supplier", "looking for suppliers", "we are looki
 def _rx(words: tuple[str, ...]) -> re.Pattern:
     parts = []
     for w in words:
-        esc = re.escape(w).replace(r"\ ", r"[\s-]+")
+        # A space and a hyphen are the same: "spray-dried" also matches "spray dried".
+        esc = re.sub(r"(?:\\ |\\-|-)+", lambda _: r"[\s-]+", re.escape(w))
         # Latin words need word boundaries ("import" must not match "important"); allow simple plurals.
         parts.append(rf"(?<!\w){esc}(?:s|es)?(?!\w)" if re.match(r"[a-zà-ÿçğış]", w, re.I) else esc)
     return re.compile("|".join(parts), re.I)
@@ -54,13 +71,41 @@ def count(text: str, words: list[str]) -> int:
     return len(_rx(tuple(words)).findall(text)) if words else 0
 
 
+def _norm(s: str) -> str:
+    return re.sub(r"[\s-]+", " ", s.lower()).strip()
+
+
+def _known_product(pl: str) -> str | None:
+    """The known product for a typed name: exact name or keyword first, else the longest known name or keyword
+    inside it ("instant coffee powder" -> "instant coffee")."""
+    for k, (_, kws) in PRODUCTS.items():
+        nk = _norm(k)
+        if pl == nk or pl.rstrip("s") == nk.rstrip("s") or pl in {_norm(w) for w in kws}:
+            return k
+    best, best_rank = None, (0, False)
+    for k, (_, kws) in PRODUCTS.items():
+        for w in (k, *kws):
+            nw = _norm(w)
+            rank = (len(nw), w == k)  # longest match wins; on a tie, a product's own name beats another's keyword
+            if rank > best_rank and re.search(rf"(?<!\w){re.escape(nw)}(?!\w)", pl):
+                best, best_rank = k, rank
+    return best
+
+
 def product_keys_for(task_products: list[str]) -> dict[str, list[str]]:
-    """Map the task's free-text products to keyword lists (known vocabulary, else the word itself)."""
-    out = {}
+    """Map the task's free-text products to keyword lists: known vocabulary (plus its general fallback words),
+    else the typed words themselves."""
+    out: dict[str, list[str]] = {}
     for p in task_products:
-        pl = p.lower().strip()
-        hit = next((k for k, (_, kws) in PRODUCTS.items() if pl == k or pl.rstrip("s") == k.rstrip("s") or pl in kws), None)
-        out[hit or pl] = PRODUCTS[hit][1] + [hit] if hit else [pl]
+        pl = _norm(p)
+        hit = _known_product(pl)
+        if not hit:
+            out[pl] = [pl]
+            continue
+        kws = PRODUCTS[hit][1] + [hit] + ([pl] if pl != _norm(hit) else [])
+        if hit in FALLBACK:
+            kws += PRODUCTS[FALLBACK[hit]][1]
+        out[hit] = out.get(hit, []) + kws
     return out
 
 
@@ -90,6 +135,9 @@ def classify(text: str, task: dict) -> Classification:
     wanted = product_keys_for(task.get("products") or [])
     hits = [k for k, kws in wanted.items() if count(low, kws)]
     for k in hits:
+        # Name the specific product only if the page does; a page that just says "instant coffee" is labelled that.
+        if k in FALLBACK and not count(low, PRODUCTS[k][1] + [k]):
+            k = FALLBACK[k]
         if k not in c.products:
             c.products.append(k)
     kw_hit = any(count(low, [w]) for w in task.get("keywords") or [])
