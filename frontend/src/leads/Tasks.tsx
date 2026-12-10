@@ -89,16 +89,46 @@ function TaskForm({ initial, onSaved, onCancel }: { initial: Task; onSaved: () =
   );
 }
 
+const DROP_LABELS: Record<string, string> = {
+  already_checked: "already checked in the last 30 days", next_run: "left for the next run", duplicate: "found twice",
+  same_company: "same company (e.g. another store of a chain)", blocked: "on the block list", junk_site: "not a company site",
+  site_unreadable: "website could not be read", product_not_found: "product not mentioned on their site",
+  competitor: "manufacturer (competitor)", excluded_keyword: "excluded word", error: "error",
+};
+const SENT_LABELS: Record<string, string> = {
+  added: "new in the lists", review: "new, in the Review queue", merged: "already in Leads (merged)", seen: "already sent",
+  suppressed: "opted out", blocked: "on the block list", skipped: "not kept (task's keep rule)", waiting: "waiting to be sent",
+  error: "could not be saved",
+};
+const counts = (m: Record<string, number> | undefined, labels: Record<string, string>) =>
+  Object.entries(m ?? {}).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${labels[k] ?? k.replace(/_/g, " ")}`).join(" · ");
+
+/** Why a run gave the leads it did: notes from the source, what was sent, what was dropped and why. */
+export function RunDetails({ run }: { run: Run }) {
+  const d = run.details;
+  if (!d) return null;
+  const sent = counts(d.sent, SENT_LABELS);
+  const dropped = counts(d.dropped, DROP_LABELS);
+  return (
+    <div className="ld-run-why">
+      {d.notes?.map((n, i) => <p key={i} className="ld-muted">{n}</p>)}
+      {sent && <p><b>Sent:</b> {sent}</p>}
+      {dropped && <p><b>Dropped:</b> {dropped}</p>}
+    </div>
+  );
+}
+
 function Runs({ id }: { id: number }) {
   const [runs, setRuns] = useState<Run[] | null>(null);
   useEffect(() => { api.runs(id).then(setRuns).catch(() => setRuns([])); }, [id]);
   if (!runs) return <p className="ld-muted">Loading…</p>;
   if (!runs.length) return <p className="ld-muted">No runs yet.</p>;
   return (
-    <table className="ld-table ld-small">
-      <thead><tr><th>When</th><th>Source</th><th>Result</th><th>Found</th><th>New</th></tr></thead>
+    <table className="ld-table ld-small ld-runs">
+      <thead><tr><th>When</th><th>Source</th><th>Found</th><th>New</th><th>Result and why</th></tr></thead>
       <tbody>{runs.slice(0, 15).map((r) => (
-        <tr key={r.id}><td>{fmtDate(r.started_at)}</td><td>{r.source}</td><td className={r.status === "failed" ? "ld-bad" : ""}>{r.status}{r.error ? `: ${r.error}` : ""}</td><td>{r.found}</td><td>{r.new_leads}</td></tr>
+        <tr key={r.id}><td>{fmtDate(r.started_at)}</td><td>{r.source}</td><td>{r.found}</td><td>{r.new_leads}</td>
+          <td><span className={r.status === "failed" ? "ld-bad" : ""}>{r.status}{r.error ? `: ${r.error}` : ""}</span><RunDetails run={r} /></td></tr>
       ))}</tbody>
     </table>
   );

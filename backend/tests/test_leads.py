@@ -179,3 +179,58 @@ def test_k6_unrequested_buyer_types_go_to_review(client):
     assert names(in_review=True) >= {"Cibo Espresso", "Scenovia"}
     cafe = next(c for c in client.get("/api/leads", params={"in_review": True}).json()["items"] if c["name"] == "Cibo Espresso")
     assert any("buyer type 'horeca' is not one this task asked for" in r for r in cafe["score_reasons"])
+
+
+# ---------- 0.2.1: run report details, Review list, column upgrade ----------
+def test_ingest_says_which_new_leads_went_to_review(client):
+    task = {**TASK, "buyer_types": ["importer"], "min_score": 0}
+    tid = client.post("/api/leads/tasks", json=task).json()["id"]
+    r = agent_call(client, "POST", "/internal/agent/leads", {"leads": [
+        lead("v021:imp", task_id=tid),
+        lead("v021:shop", task_id=tid, name="Lagos Corner Shop", website="https://corner.example", buyer_type="retailer",
+             contacts=[{"email": "hi@corner.example", "email_badge": "likely"}]),
+    ]}).json()
+    assert r["results"] == {"v021:imp": "added", "v021:shop": "added"}
+    assert r["review"] == ["v021:shop"]
+    # Sent again: "seen", and not listed as Review again
+    r = agent_call(client, "POST", "/internal/agent/leads", {"leads": [lead("v021:shop", task_id=tid)]}).json()
+    assert r == {"results": {"v021:shop": "seen"}, "review": []}
+
+
+def test_run_report_details_saved_and_shown(client):
+    tid = client.post("/api/leads/tasks", json=TASK).json()["id"]
+    details = {"notes": ["Map search skipped: this task has no cities"],
+               "dropped": {"already_checked": 62, "junk_site": 3}, "sent": {"added": 2, "review": 1}}
+    rep = {"task_id": tid, "source": "web_search", "started_at": "2026-12-10T06:15:50+00:00",
+           "finished_at": "2026-12-10T06:17:00+00:00", "status": "ok", "found": 67, "new_leads": 3, "details": details}
+    assert agent_call(client, "POST", "/internal/agent/runs", rep).status_code == 200
+    # An older agent without details still works
+    old = {k: v for k, v in rep.items() if k != "details"}
+    assert agent_call(client, "POST", "/internal/agent/runs", old).status_code == 200
+    runs = client.get(f"/api/leads/tasks/{tid}/runs").json()
+    assert runs[1]["details"] == details and runs[0]["details"] is None
+    # Oversized details are refused (the agent API must not store unlimited data)
+    big = {**rep, "details": {"notes": ["x" * 9000]}}
+    assert agent_call(client, "POST", "/internal/agent/runs", big).status_code == 422
+
+
+def test_upgrade_schema_adds_missing_column_and_keeps_data():
+    from sqlalchemy import create_engine, inspect, text
+    from sqlalchemy.pool import StaticPool
+
+    from app.leads.db import upgrade_schema
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    with engine.begin() as c:  # a database made by 0.2.0: no "details" column
+        c.execute(text("CREATE TABLE leads_task_runs (id INTEGER PRIMARY KEY, task_id INTEGER, source VARCHAR(50), "
+                       "started_at TIMESTAMP, finished_at TIMESTAMP, status VARCHAR(20), found INTEGER, new_leads INTEGER, error TEXT)"))
+        c.execute(text("INSERT INTO leads_task_runs VALUES (1, 1, 'osm', '2026-12-10', NULL, 'ok', 5, 1, NULL)"))
+    assert upgrade_schema(engine) == ["leads_task_runs.details"]
+    assert "details" in {c["name"] for c in inspect(engine).get_columns("leads_task_runs")}
+    assert upgrade_schema(engine) == []  # second start: nothing to do
+    with engine.begin() as c:
+        assert c.execute(text("SELECT found, details FROM leads_task_runs")).one() == (5, None)
+
+
+def test_agent_status_shows_version(client):
+    agent_call(client, "POST", "/internal/agent/heartbeat", {"version": "0.2.1", "info": {}})
+    assert client.get("/api/leads/agent-status").json()["version"] == "0.2.1"

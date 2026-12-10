@@ -1,14 +1,16 @@
 """Runs one search task: collect -> filter -> read websites -> extract -> verify -> package leads."""
 import asyncio
 import logging
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from ..connectors import CONNECTORS
 from ..connectors.base import Finding
-from ..safety.denylist import NOT_A_COMPANY, host_matches
+from ..safety.denylist import host_matches, is_junk_host
 from .classify import classify
+from .find_site import DEFERRED, SiteFinder
 from .extract import Extracted, company_name_from, parse_html, pick_subpages, to_e164
 from .normalize import normalize_name
 
@@ -26,6 +28,9 @@ class SourceReport:
     found: int = 0
     new_leads: int = 0
     error: str | None = None
+    # What happened to everything found: notes from the source, companies dropped (reason -> count) and, filled in
+    # after sending, what the website did with the leads (added, review, merged...).
+    details: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -47,6 +52,11 @@ def domain_of(url: str | None) -> str | None:
 def finding_key(f: Finding) -> str:
     d = domain_of(f.website)
     return f"d:{d}" if d else f"{f.source}:{f.external_id}"
+
+
+def finding_key_original(f: Finding) -> str:
+    """The key of a map shop before a website was found for it (its own map id)."""
+    return f"{f.source}:{f.external_id}"
 
 
 async def read_website(f: Finding, ctx) -> list[Extracted]:
@@ -83,9 +93,17 @@ async def read_with_browser(home_url: str, renderer, budget: int, region: str | 
     return out
 
 
-async def enrich(f: Finding, task: dict, ctx) -> dict | None:
+def _drop(drops: Counter | None, reason: str) -> None:
+    if drops is not None:
+        drops[reason] += 1
+    return None
+
+
+async def enrich(f: Finding, task: dict, ctx, drops: Counter | None = None) -> dict | None:
+    """The lead for one finding, or None when it is dropped (the reason is counted in `drops`)."""
     pages: list[Extracted] = []
-    if f.website and not host_matches(urlsplit(f.website).hostname, NOT_A_COMPANY):
+    junk_site = bool(f.website) and is_junk_host(urlsplit(f.website).hostname)
+    if f.website and not junk_site:
         pages = await read_website(f, ctx)
     company_domain = domain_of(pages[0].url) if pages else domain_of(f.website)
 
@@ -94,16 +112,20 @@ async def enrich(f: Finding, task: dict, ctx) -> dict | None:
     verdict = await ctx.ai.judge_page(text, task) if ctx.ai.available and pages else None
 
     if "excluded keyword" in cls.reasons:
-        return None
+        return _drop(drops, "excluded_keyword")
     matches = (verdict.matches_task and verdict.is_company) if verdict else cls.matches
-    if f.source == "web_search" and not (pages and matches):
-        return None  # search results are noisy: keep only real company sites that match the products
-    if f.source == "wikidata" and not matches:
-        return None  # broad industry lists: keep only companies whose pages mention the wanted products
+    if f.source in ("web_search", "wikidata") and not matches:
+        # Search results are noisy and Wikidata lists whole industries: keep only company sites that mention the
+        # wanted products.
+        if junk_site:
+            return _drop(drops, "junk_site")
+        return _drop(drops, "site_unreadable" if f.website and not pages else "product_not_found")
+    if f.source == "web_search" and not pages:
+        return _drop(drops, "junk_site" if junk_site else "site_unreadable")
     buyer_type = (verdict.buyer_type if verdict and verdict.buyer_type != "other" else None) or cls.buyer_type or f.buyer_hint
     wanted_types = set(task.get("buyer_types") or [])
     if buyer_type == "manufacturer" and wanted_types and not wanted_types & {"manufacturer", "brand"}:
-        return None  # likely a competitor, not a buyer
+        return _drop(drops, "competitor")  # likely a competitor, not a buyer
 
     # ---- contacts (only what is really on the pages or in the source) ----
     email_pages: dict[str, int] = {}
@@ -165,7 +187,7 @@ async def enrich(f: Finding, task: dict, ctx) -> dict | None:
     kind = f.kind
     if kind == "prospect" and requirement and (cls.demand or (verdict and verdict.requirement)):
         kind = "active_demand"
-    social = {}
+    social = dict(f.social)
     for p in pages:
         for k, v in p.socials.items():
             social.setdefault(k, v)
@@ -187,9 +209,11 @@ async def enrich(f: Finding, task: dict, ctx) -> dict | None:
 
 async def run_task(task: dict, ctx, blocked_domains: set[str] = frozenset(), blocked_names: set[str] = frozenset(),
                    on_lead=None) -> RunResult:
-    """on_lead(lead) is awaited as soon as each lead is ready, so it can be sent at once instead of at the end."""
+    """on_lead(lead) is awaited as soon as each lead is ready, so it can be sent at once instead of at the end.
+    Every company found is accounted for: each report's details say why companies were dropped."""
     result = RunResult()
     findings: list[Finding] = []
+    reports: dict[str, SourceReport] = {}
     for src in task.get("sources") or []:
         rep = SourceReport(task_id=task["id"], source=src, started_at=now_iso())
         conn = CONNECTORS.get(src)
@@ -202,31 +226,85 @@ async def run_task(task: dict, ctx, blocked_domains: set[str] = frozenset(), blo
         except Exception as e:  # one failing source must not stop the others
             rep.status, rep.error = "failed", f"{type(e).__name__}: {e}"[:1000]
             log.warning("Task %s source %s failed: %s", task["id"], src, rep.error)
+        notes = list(getattr(conn, "notes", None) or [])
+        if notes:
+            rep.details["notes"] = notes
         rep.finished_at = now_iso()
         result.reports.append(rep)
+        reports.setdefault(src, rep)
+
+    drops: dict[str, Counter] = defaultdict(Counter)  # source -> reason -> count
 
     # De-duplicate, drop blocked and recently processed, then cap the work per run.
     unique: dict[str, Finding] = {}
     for f in findings:
         d = domain_of(f.website)
         if (d and host_matches(d, blocked_domains)) or normalize_name(f.name) in blocked_names:
+            drops[f.source]["blocked"] += 1
             continue
-        unique.setdefault(finding_key(f), f)
-    todo = [f for k, f in unique.items() if not ctx.store.recently_processed(k, ctx.cfg.recheck_days)]
+        k = finding_key(f)
+        if k in unique:
+            drops[f.source]["duplicate"] += 1
+            continue
+        unique[k] = f
+    todo = []
+    for k, f in unique.items():
+        if ctx.store.recently_processed(k, ctx.cfg.recheck_days):
+            drops[f.source]["already_checked"] += 1
+        else:
+            todo.append(f)
     todo.sort(key=lambda f: (f.kind == "prospect", not (f.emails or f.phones), not f.website))
-    todo = todo[: task.get("max_companies_per_run") or 30]
-    ctx.log(f"Task {task['id']}: {len(findings)} found, {len(unique)} unique, {len(todo)} to process")
+    cap = task.get("max_companies_per_run") or 30
+    for f in todo[cap:]:
+        drops[f.source]["next_run"] += 1  # not marked as processed: the next run picks them up
+    todo = todo[:cap]
+
+    # Shops from the map with no website, phone or email: find their website first (chain's site, or a web search).
+    finder = SiteFinder(ctx, ctx.cfg.max_site_lookups)
+    ready: list[Finding] = []
+    seen_keys: set[str] = set()
+    resolved: set[str] = set()  # map shops that got a website from the look-up
+    for f in todo:
+        if finder.needs_lookup(f):
+            site = await finder.find(f)
+            if site == DEFERRED:
+                drops[f.source]["next_run"] += 1
+                continue
+            if site:
+                if (d := domain_of(site)) and host_matches(d, blocked_domains):
+                    ctx.store.mark_processed(finding_key(f), False)
+                    drops[f.source]["blocked"] += 1
+                    continue
+                f.website = site
+                resolved.add(finding_key_original(f))
+                if f.brand:  # the chain's head office, not this one store
+                    f.snippet = " · ".join(x for x in (f.snippet, f"store found: {f.name}, {f.address or f.city or ''}".rstrip(", ")) if x)
+                    f.name, f.address = f.brand, None
+        k = finding_key(f)
+        if k in seen_keys or (finding_key_original(f) in resolved and ctx.store.recently_processed(k, ctx.cfg.recheck_days)):
+            # e.g. several stores of one chain: the chain's website is read once
+            ctx.store.mark_processed(f"{f.source}:{f.external_id}", False)
+            drops[f.source]["same_company"] += 1
+            continue
+        seen_keys.add(k)
+        ready.append(f)
+    if (note := finder.note()) and "osm" in reports:
+        reports["osm"].details.setdefault("notes", []).append(note)
+    ctx.log(f"Task {task['id']}: {len(findings)} found, {len(unique)} unique, {len(ready)} to process")
 
     sem = asyncio.Semaphore(ctx.cfg.concurrency)
 
     async def one(f: Finding):
         async with sem:
             try:
-                lead = await enrich(f, task, ctx)
+                lead = await enrich(f, task, ctx, drops[f.source])
             except Exception as e:
                 log.warning("Enrich failed for %s: %s", f.name, e)
+                drops[f.source]["error"] += 1
                 return None
             ctx.store.mark_processed(finding_key(f), bool(lead and any(c.get("email_badge") not in (None, "guessed", "dead") or c.get("phone") for c in lead["contacts"])))
+            if finding_key_original(f) in resolved:
+                ctx.store.mark_processed(finding_key_original(f), bool(lead))  # the map entry itself, too
         # Hand over outside the semaphore: a slow website must not keep workers from reading the next company.
         if lead and on_lead:
             try:
@@ -235,5 +313,8 @@ async def run_task(task: dict, ctx, blocked_domains: set[str] = frozenset(), blo
                 log.warning("Could not hand over lead %s: %s", f.name, e)
         return lead
 
-    result.leads = [l for l in await asyncio.gather(*(one(f) for f in todo)) if l]
+    result.leads = [l for l in await asyncio.gather(*(one(f) for f in ready)) if l]
+    for src, counts in drops.items():
+        if src in reports and (c := {k: v for k, v in counts.items() if v}):
+            reports[src].details["dropped"] = dict(sorted(c.items(), key=lambda kv: -kv[1]))
     return result

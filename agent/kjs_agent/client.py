@@ -32,7 +32,14 @@ class WebsiteClient:
         return await self._call("POST", "/internal/agent/claim-tasks")
 
     async def send_leads(self, leads: list[dict]) -> dict[str, str]:
-        return (await self._call("POST", "/internal/agent/leads", {"leads": leads}))["results"]
+        """external_key -> added | review | merged | seen | suppressed | blocked | skipped | error: ...
+        ("review" = added, but put in the Review queue)."""
+        body = await self._call("POST", "/internal/agent/leads", {"leads": leads})
+        results = dict(body["results"])
+        for key in body.get("review") or []:
+            if results.get(key) == "added":
+                results[key] = "review"
+        return results
 
     async def report_run(self, report: dict) -> None:
         await self._call("POST", "/internal/agent/runs", report)

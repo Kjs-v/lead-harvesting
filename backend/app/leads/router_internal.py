@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from . import service
 from .auth import require_agent
 from .db import get_db
-from .models import AgentStatus, BlockEntry, SearchTask, TaskRun
+from .models import AgentStatus, BlockEntry, Company, Evidence, SearchTask, TaskRun
 from .normalize import normalize_domain, normalize_name
 from .schemas import AgentTasksResponse, Heartbeat, IngestRequest, IngestResult, RunReport
 
@@ -39,15 +39,20 @@ def claim_due_tasks(db: Session = Depends(get_db)):
 
 @router.post("/leads", response_model=IngestResult)
 def ingest_leads(body: IngestRequest, db: Session = Depends(get_db)):
-    results = {}
+    results, review = {}, []
     for item in body.leads:
         try:
             with db.begin_nested():
                 results[item.external_key] = service.ingest(db, item)
         except Exception as e:  # one bad lead must not lose the whole batch
             results[item.external_key] = f"error: {type(e).__name__}"
+            continue
+        if results[item.external_key] == "added" and db.scalar(
+                select(Company.in_review).join(Evidence, Evidence.company_id == Company.id)
+                .where(Evidence.external_key == item.external_key)):
+            review.append(item.external_key)
     db.commit()
-    return {"results": results}
+    return {"results": results, "review": review}
 
 
 @router.post("/runs")

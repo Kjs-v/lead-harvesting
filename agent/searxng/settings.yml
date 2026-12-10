@@ -10,17 +10,42 @@ search:
   formats:
     - html
     - json                # the agent reads JSON results
+  # An engine that blocks the server (CAPTCHA, "too many requests") is rested instead of being asked again at once,
+  # which only makes the block longer. Seconds.
+  ban_time_on_fail: 30
+  max_ban_time_on_fail: 600
+  suspended_times:
+    SearxEngineAccessDenied: 21600        # 6 hours
+    SearxEngineCaptcha: 21600             # 6 hours
+    SearxEngineTooManyRequests: 3600      # 1 hour
+    cf_SearxEngineCaptcha: 86400
+    cf_SearxEngineAccessDenied: 21600
+    recaptcha_SearxEngineCaptcha: 86400
 outgoing:
   request_timeout: 6.0
   pool_connections: 20
   pool_maxsize: 10
 engines:
-  # A few general engines; others stay at their defaults. Disable any engine that keeps blocking.
+  # Several general engines, so the agent still gets results when one or two block the server.
+  # Disable any engine that keeps blocking (set disabled: true).
   - name: duckduckgo
     disabled: false
   - name: brave
     disabled: false
   - name: mojeek
+    inactive: false       # switched off by default in SearXNG: "disabled: false" alone doesn't turn it on
     disabled: false
   - name: bing
     disabled: false
+  - name: startpage
+    inactive: false       # switched off by default in SearXNG: "disabled: false" alone doesn't turn it on
+    disabled: false
+  - name: qwant
+    disabled: false
+  - name: yahoo
+    disabled: false
+  # Reference sites are never a buyer: don't spend requests on them.
+  - name: wikipedia
+    disabled: true
+  - name: wikidata
+    disabled: true

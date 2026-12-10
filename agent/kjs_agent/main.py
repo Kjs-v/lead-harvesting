@@ -9,6 +9,7 @@ import json
 import logging
 import sys
 import time
+from collections import Counter
 from dataclasses import asdict
 
 from .browser import Renderer
@@ -58,6 +59,28 @@ async def flush_outbox(ctx: Context, site: WebsiteClient) -> tuple[dict[str, str
     return results, True
 
 
+def sent_summary(leads: list[dict], source: str, outcome: dict[str, str]) -> tuple[int, dict[str, int]]:
+    """For one source: how many leads are new (in the lists or the Review queue), and what happened to each."""
+    counts: Counter = Counter()
+    for lead in leads:
+        if lead["source"] == source:
+            res = outcome.get(lead["external_key"], "waiting")  # waiting = still in the outbox, sent later
+            counts["error" if res.startswith("error") else res] += 1
+    return counts["added"] + counts["review"], dict(counts)
+
+
+def fit_details(details: dict, limit: int = 6000) -> dict:
+    """Keep a run report's details well under the website's size limit: shorter notes, then fewer."""
+    d = dict(details)
+    if d.get("notes"):
+        d["notes"] = [str(n)[:400] for n in d["notes"][:8]]
+    while len(json.dumps(d, default=str)) > limit and d.get("notes"):
+        d["notes"] = d["notes"][:-1]
+    if len(json.dumps(d, default=str)) > limit:
+        d = {k: v for k, v in d.items() if k in ("dropped", "sent")}
+    return d
+
+
 class LiveSender:
     """Sends each lead to the website as soon as it is ready. Leads are saved in the outbox first, so nothing is lost
     if the website is down; after a failure it waits a minute before trying again (the end-of-run send still runs)."""
@@ -105,8 +128,14 @@ async def serve(cfg: AgentConfig) -> None:
                 await sender.flush(force=True)  # anything that could not be sent during the run
                 outcome = sender.outcomes
                 for rep in res.reports:
-                    rep.new_leads = sum(1 for l in res.leads if l["source"] == rep.source and outcome.get(l["external_key"]) == "added")
-                    await site.report_run(asdict(rep))
+                    rep.new_leads, sent = sent_summary(res.leads, rep.source, outcome)
+                    if sent:
+                        rep.details["sent"] = sent
+                    rep.details = fit_details(rep.details)
+                    try:
+                        await site.report_run(asdict(rep))
+                    except Exception as e:  # a lost report must not stop the other reports and tasks
+                        log.warning("Could not save the run report for task %s / %s: %s", task["id"], rep.source, e)
                 log.info("Task %s done: %d leads sent", task["id"], len(res.leads))
         except Exception as e:
             log.exception("Agent loop error: %s", e)
@@ -124,6 +153,10 @@ async def try_task(cfg: AgentConfig, path: str, out: str | None) -> None:
         await ctx.close()
     for rep in res.reports:
         print(f"[{rep.source}] {rep.status}: found {rep.found}" + (f" ERROR {rep.error}" if rep.error else ""), file=sys.stderr)
+        for note in rep.details.get("notes", []):
+            print(f"    note: {note}", file=sys.stderr)
+        if rep.details.get("dropped"):
+            print(f"    dropped: {rep.details['dropped']}", file=sys.stderr)
     print(f"{len(res.leads)} leads. Fetch stats: {ctx.fetcher.stats}", file=sys.stderr)
     text = json.dumps(res.leads, ensure_ascii=False, indent=2)
     if out:

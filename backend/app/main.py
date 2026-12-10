@@ -5,13 +5,15 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.leads import include_leads
-from app.leads.db import Base, get_session_factory
+from app.leads.db import Base, get_session_factory, upgrade_schema
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # Standalone convenience only. On the main site, use migrations/leads_schema_postgres.sql or Alembic.
-    Base.metadata.create_all(get_session_factory().kw["bind"])
+    engine = get_session_factory().kw["bind"]
+    Base.metadata.create_all(engine)
+    upgrade_schema(engine)  # columns added in later versions (e.g. run report details in 0.2.1)
     yield
 
 

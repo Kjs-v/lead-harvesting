@@ -261,6 +261,35 @@ Leads restarts by itself after a crash or a server reboot.
 
 Your `.env`, database and AI model are kept. The Nginx file isn't overwritten, so certbot's HTTPS part stays.
 
+### If the server has the code as a git folder
+
+On `kjs-prod` the code is a git copy at `/var/www/lead-harvesting` (not `/opt/kjs-leads`). There, update with:
+
+```bash
+cd /var/www/lead-harvesting/deploy
+bash backup.sh
+git pull
+docker compose up -d --build
+docker compose restart searxng        # SearXNG reads its settings file only when it starts
+```
+
+**Check the containers were rebuilt.** The `CREATED` column of `docker compose ps` should say "seconds/minutes ago" for
+`agent`, `backend` and `web`. The badge on the Leads page shows the agent's version, for example **Agent online · v0.2.1**.
+
+### Version 0.2.1 notes
+
+- The backend adds one column (`leads_task_runs.details`) to the database by itself when it starts. Nothing to do,
+  and existing data isn't touched. (Take the backup first anyway.)
+- Two new settings, both optional: `AGENT_SEARCH_DELAY` (seconds between web searches, default 7) and
+  `AGENT_MAX_SITE_LOOKUPS` (map shops without contacts looked up on the web per run, default 20).
+- **Map search (OpenStreetMap) only works when a task has cities.** Add them in the task's Edit, one per line.
+- Check the server isn't banned by the public map server (this happened to the office PC in Dec 2026):
+  ```bash
+  curl -s --data-urlencode 'data=[out:json];node["shop"="wholesale"](-33.9,151.1,-33.8,151.2);out 1;' https://overpass-api.de/api/interpreter | head -c 200
+  ```
+  Good: it starts with `{"version"`. Bad: `"Your queries are permanently banned"`. The task's **Runs** then show
+  "osm failed … refused". See PROJECT_STATUS.md for the options.
+
 ## Changing settings
 
 Run `nano /opt/kjs-leads/deploy/.env`, then `docker compose up -d`.

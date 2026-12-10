@@ -1,6 +1,6 @@
 # KJS Lead Agent: Project Status and Roadmap
 
-**Last updated:** 9 Dec 2026 (PR #1: https://github.com/Kjs-v/lead-harvesting/pull/1)
+**Last updated:** 10 Dec 2026 (version 0.2.1 on branch `leads-v0.2.1-better-search`; PR #1 merged 9 Dec)
 
 This file says what has been built, what is planned, and which paid tools could make the system better later. Update it whenever the project changes. The full technical design is in [LEAD_AGENT_ARCHITECTURE.md](LEAD_AGENT_ARCHITECTURE.md). How to run it is in [README.md](README.md). How to deploy it is in [deploy/DEPLOY.md](deploy/DEPLOY.md).
 
@@ -23,10 +23,10 @@ An agent that searches public websites around the world for **buyers of KJS Indi
 
 | Item | Status |
 |---|---|
-| Version | **0.1** |
+| Version | **0.2.1** (built 10 Dec 2026, waiting to be merged and deployed). The server runs 0.2 |
 | Code | On GitHub at `Kjs-v/lead-harvesting`, branch `main` |
 | Runs on this PC | ✅ Yes (`start.bat`) |
-| Runs on the production server (`kjs-prod`) | ⏳ Deployment guide ready ([deploy/DEPLOY.md](deploy/DEPLOY.md)). Not yet confirmed as running |
+| Runs on the production server (`kjs-prod`) | ✅ Running at `leads.kjsindia.com` (code in `/var/www/lead-harvesting`). 41 leads by 10 Dec |
 | Web search (SearXNG) | Included in the server setup. Off on this PC |
 | AI (Ollama, `qwen2.5:3b`) | Optional, **off by default** (the server has limited memory). The agent uses rules only |
 | Browser for JavaScript websites (Playwright) | ✅ Built. **On** on this PC (`start.bat`). **Off** on the server until switched on ([deploy/DEPLOY.md](deploy/DEPLOY.md)) |
@@ -114,6 +114,45 @@ An agent that searches public websites around the world for **buyers of KJS Indi
   6. "Today" and "Last 7 days" move to the new day after midnight, even with the tab left open.
   - Tests: 33 agent (including a real-browser test), 14 backend and 16 browser tests pass. The new tests were also checked to **fail** without the fixes.
 
+### 10 Dec 2026: why so few leads, and version 0.2.1
+**What we found on the server** (read-only checks, 10 Dec):
+- Leads were arriving, but very few: 41 in total (28 Prospects, 13 in the Review queue), and 0 from most runs.
+- **Web search** asked the same 5 questions every 2 hours, so 62 of 67 results were "already checked". Brave and
+  DuckDuckGo refused the server ("too many requests", CAPTCHA); the rest returned junk (google.co.in, a law university).
+- **OpenStreetMap** found 0 every run: both tasks had no cities.
+- **Wikidata** failed for the US with "500": the question took longer than Wikidata's 60-second limit.
+- Map leads (Newark delis) had no contacts: the map only had their name and address, and they were small single shops.
+- **The office PC is permanently banned by the main public OpenStreetMap server** (overpass-api.de), and the backup
+  server (kumi) is broken. The server's own address still needs checking (DEPLOY.md, "Version 0.2.1 notes").
+- The stress-test commits of 9 Dec were made after PR #1 was merged, so they were not on `main`; they ship with 0.2.1.
+
+**Built in 0.2.1** (all free):
+1. **Junk filter:** Google/Bing/Yahoo/Amazon sites in every country, schools, universities, government (.edu, .gov,
+   .ac.uk…), news, jobs, review and register sites, dictionaries and recipe pages are left out of search results.
+2. **More search engines:** Startpage, Qwant, Yahoo, Mojeek (was never really on) and Bing, plus Brave and DuckDuckGo.
+   Searches are 7 s apart (was 3 s), and an engine that blocks is rested for 1–6 hours.
+3. **Rotating searches:** each task now has a long list of searches (other product names such as soluble coffee and
+   3-in-1 coffee mix, more buyer words, cities, result pages 2 and 3). The Australia task went from 5 searches to 106
+   (about 9 runs, or 18 hours at every 2 h, before it starts again). Each run asks the next 12 and remembers where it stopped.
+4. **"Why" in Runs:** each run shows notes, what was sent (new, in Review, merged…) and why companies were dropped
+   (already checked, not a company site, website could not be read, product not on their site, competitor…).
+   The database gets one new column, added by itself at start-up.
+5. **Version on the page:** "Agent online · v0.2.1".
+6. **Wikidata fixed:** a lighter question (fixed food, drink and grocery industries): the US answers in about 2 s
+   instead of failing. Non-food wholesalers (clothing, electronics) are no longer included. A busy country is retried
+   once and then shown as a short message.
+7. **Contacts for map shops:**
+   - A shop with no website, phone or email gets **one web search** for its name and city. A result is used only when
+     its web address carries the shop's own name. Up to 20 a run; the rest wait for the next run.
+   - A **chain store** gets the chain's head-office website from Wikidata, and the lead is named after the chain.
+   - Facebook/Instagram links from the map are shown on the lead.
+   - The map now asks for **chain supermarkets only**, unless the task asks for "retailer". Single shops are labelled
+     "retailer", not "retail chain".
+   - A server ban or error from the map servers is now reported in Runs, instead of showing "ok, 0".
+- A code review found 7 problems (failed look-ups remembered for 30 days, look-up limit 0, search position moving past failed searches, junk filter too broad, single-shop operator treated as a chain, oversized run report stopping the loop, broken social links). All fixed, with tests.
+- Tests: 112 agent (59 new), 19 backend (4 new), 27 browser (1 new). All pass.
+- Live check from the office PC: Wikidata US gave 273 companies (was "500"). The map could not be checked here (ban).
+
 ---
 
 ## 4. How the agent works today (short)
@@ -128,6 +167,15 @@ An agent that searches public websites around the world for **buyers of KJS Indi
 ---
 
 ## 5. What we will do next (to-do list)
+
+### Now: deploy 0.2.1 (10 Dec 2026)
+- [ ] Merge the 0.2.1 PR, then on the server: backup, `git pull`, `docker compose up -d --build`, `docker compose restart searxng` (DEPLOY.md).
+- [ ] Check the badge says **v0.2.1**.
+- [ ] Check whether the server is banned by overpass-api.de (DEPLOY.md, "Version 0.2.1 notes").
+- [ ] Add **cities** to every task (one per line), e.g. Lagos, Abuja, Kano, Port Harcourt; Sydney, Melbourne, Brisbane, Perth, Adelaide.
+- [ ] Untick Wikidata in coffee tasks if it keeps giving 0 leads (it only lists big companies).
+- [ ] Clear the 13 leads waiting in the Review queue.
+- [ ] After 2–3 runs, open **Runs** and read the "why" lines to decide the next step.
 
 ### Priority 1: better contacts (discussed 9 Dec 2026, not yet approved)
 Goal: find **Purchasing / Procurement** department contacts, and **Managing Director / General Manager / Key Account Manager** names, emails and phones.
@@ -210,6 +258,7 @@ Ordered roughly by value for KJS. **Prices are rough and change often. Check the
 ### C. Better search and maps (more companies found per run)
 | Tool | What it gives | Rough price | Notes |
 |---|---|---|---|
+| **Own Overpass server or a paid Overpass service** | OpenStreetMap search that can't be banned | Own server: free software, but needs a large disk and memory (not on `kjs-prod`). Paid services: check current prices | Needed if the public server bans `kjs-prod` too (it banned the office PC, Dec 2026) |
 | **Google Places API** | Businesses by city and type, with website and phone | Pay per use (Google gives monthly free credit) | Much more complete than OpenStreetMap in many countries |
 | **Brave Search API / SerpAPI / Serper.dev** | Reliable web search results | About **$5–50 / month** at our volume | Replaces free SearXNG when free engines start limiting it |
 
@@ -239,6 +288,8 @@ Ordered roughly by value for KJS. **Prices are rough and change often. Check the
 | 1 Dec 2026 | First prototype (reference only, replaced) |
 | 3 Dec 2026 | Architecture written; version 0.1 built (agent, backend, frontend) |
 | 4–7 Dec 2026 | Reworked for the `kjs-prod` server; deployment guide, backups; code pushed to GitHub |
+| 10 Dec 2026 | Version 0.2.1: junk filter, more search engines, rotating searches, "why" in Runs, version badge, Wikidata fix, contacts for map shops; map ban detection; stress-test commits brought onto the branch |
+| 10 Dec 2026 | Server checked: leads arriving but few (same searches, blocked engines, no cities, Wikidata 500); office PC banned by overpass-api.de |
 | 9 Dec 2026 | Server stress test added (`deploy/stress.sh`): separate throwaway copy with its own database, 20k Agglomerated/Spray-Dried Instant Coffee leads across ~90 countries, same CPU/memory limits as the real Leads; also times kjsindia.com during the test. Results to be recorded here |
 | 9 Dec 2026 | All of the above pushed to branch `leads-v0.2-live-alerts-coffee`; PR #1 opened for deployment (browser fallback stays off; 15 code-review findings and the slow duplicate check are still open) |
 | 9 Dec 2026 | Fixed K1/K2 (coffee vocabulary, 6 languages), K3 (one city per line), K5 (OpenStreetMap error pages), K6 (unrequested buyer types → Review queue) |

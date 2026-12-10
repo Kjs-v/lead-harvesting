@@ -6,7 +6,7 @@ Merged into the main site: call `configure(SessionLocal)` with the site's sessio
 """
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import settings
@@ -29,6 +29,30 @@ def make_engine(url: str):
 
         return engine
     return create_engine(url, pool_pre_ping=True)
+
+
+# Columns added after the first release. create_all() makes new tables but never changes existing ones, so these
+# are added at start-up when missing. Safe to run any number of times; existing data is not touched.
+NEW_COLUMNS = [("leads_task_runs", "details", "JSON")]
+
+
+def upgrade_schema(engine) -> list[str]:
+    """Add any missing NEW_COLUMNS. Returns what was added."""
+    added = []
+    insp = inspect(engine)
+    tables = set(insp.get_table_names())
+    for table, column, sql_type in NEW_COLUMNS:
+        if table in tables and column not in {c["name"] for c in insp.get_columns(table)}:
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}"))
+            except Exception:
+                # Another worker starting at the same moment may have added it first.
+                if column not in {c["name"] for c in inspect(engine).get_columns(table)}:
+                    raise
+                continue
+            added.append(f"{table}.{column}")
+    return added
 
 
 def configure(factory: sessionmaker) -> None:
