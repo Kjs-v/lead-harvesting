@@ -1,6 +1,6 @@
 # KJS Lead Agent: Project Status and Roadmap
 
-**Last updated:** 10 Dec 2026 (version 0.2.1 on branch `leads-v0.2.1-better-search`; PR #1 merged 9 Dec)
+**Last updated:** 10 Dec 2026 (version 0.2.1: PR #2 https://github.com/Kjs-v/lead-harvesting/pull/2, waiting to be merged; PR #1 merged 9 Dec)
 
 This file says what has been built, what is planned, and which paid tools could make the system better later. Update it whenever the project changes. The full technical design is in [LEAD_AGENT_ARCHITECTURE.md](LEAD_AGENT_ARCHITECTURE.md). How to run it is in [README.md](README.md). How to deploy it is in [deploy/DEPLOY.md](deploy/DEPLOY.md).
 
@@ -169,7 +169,7 @@ An agent that searches public websites around the world for **buyers of KJS Indi
 ## 5. What we will do next (to-do list)
 
 ### Now: deploy 0.2.1 (10 Dec 2026)
-- [ ] Merge the 0.2.1 PR, then on the server: backup, `git pull`, `docker compose up -d --build`, `docker compose restart searxng` (DEPLOY.md).
+- [ ] Merge PR #2 (0.2.1), then on the server: backup, `git pull`, `docker compose up -d --build`, `docker compose restart searxng` (DEPLOY.md).
 - [ ] Check the badge says **v0.2.1**.
 - [ ] Check whether the server is banned by overpass-api.de (DEPLOY.md, "Version 0.2.1 notes").
 - [ ] Add **cities** to every task (one per line), e.g. Lagos, Abuja, Kano, Port Harcourt; Sydney, Melbourne, Brisbane, Perth, Adelaide.
@@ -288,6 +288,7 @@ Ordered roughly by value for KJS. **Prices are rough and change often. Check the
 | 1 Dec 2026 | First prototype (reference only, replaced) |
 | 3 Dec 2026 | Architecture written; version 0.1 built (agent, backend, frontend) |
 | 4–7 Dec 2026 | Reworked for the `kjs-prod` server; deployment guide, backups; code pushed to GitHub |
+| 10 Dec 2026 | PR #2 opened for 0.2.1 |
 | 10 Dec 2026 | Version 0.2.1: junk filter, more search engines, rotating searches, "why" in Runs, version badge, Wikidata fix, contacts for map shops; map ban detection; stress-test commits brought onto the branch |
 | 10 Dec 2026 | Server checked: leads arriving but few (same searches, blocked engines, no cities, Wikidata 500); office PC banned by overpass-api.de |
 | 9 Dec 2026 | Server stress test added (`deploy/stress.sh`): separate throwaway copy with its own database, 20k Agglomerated/Spray-Dried Instant Coffee leads across ~90 countries, same CPU/memory limits as the real Leads; also times kjsindia.com during the test. Results to be recorded here |
