@@ -28,7 +28,7 @@ export function LeadsApp() {
   });
   const [openId, setOpenId] = useState<number | null>(null);
   const [refresh, setRefresh] = useState(0);
-  const [agent, setAgent] = useState<{ online: boolean; last_heartbeat: string | null } | null>(null);
+  const [agent, setAgent] = useState<{ online: boolean; last_heartbeat: string | null; version: string | null } | null>(null);
   const bump = useCallback(() => setRefresh((x) => x + 1), []);
   const close = useCallback(() => setOpenId(null), []);
   const alerts = useHotLeadAlerts(setOpenId);
@@ -48,7 +48,7 @@ export function LeadsApp() {
       <header className="ld-top">
         <h1>Leads</h1>
         <span className={`ld-agent ${agent?.online ? "on" : "off"}`} title={agent?.last_heartbeat ? `Last seen ${new Date(agent.last_heartbeat).toLocaleString()}` : "Never seen"}>
-          Agent {agent?.online ? "online" : "offline"}
+          Agent {agent?.online ? "online" : "offline"}{agent?.version ? ` · v${agent.version}` : ""}
         </span>
         <button className={`ld-alerts ${alerts.state}`} onClick={alerts.toggle} disabled={alerts.state === "unsupported" || alerts.state === "blocked"}
           title={alerts.state === "blocked" ? "Pop-ups are blocked for this site. Allow notifications in the browser's site settings."

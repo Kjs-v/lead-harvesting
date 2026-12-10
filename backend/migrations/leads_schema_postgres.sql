@@ -158,9 +158,12 @@ CREATE TABLE IF NOT EXISTS leads_task_runs (
 	found INTEGER NOT NULL, 
 	new_leads INTEGER NOT NULL, 
 	error TEXT, 
+	details JSON, 
 	PRIMARY KEY (id), 
 	FOREIGN KEY(task_id) REFERENCES leads_search_tasks (id) ON DELETE CASCADE
 );
+-- Added in 0.2.1. For a database created before then:
+ALTER TABLE leads_task_runs ADD COLUMN IF NOT EXISTS details JSON;
 
 CREATE INDEX IF NOT EXISTS ix_leads_task_runs_task_id ON leads_task_runs (task_id);
 

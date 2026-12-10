@@ -287,3 +287,36 @@ test.describe("review fixes", () => {
     await nextDay;
   });
 });
+
+test.describe("0.2.1 run reports", () => {
+  test("agent badge shows the version; Runs say why companies were dropped; long errors wrap", async ({ page }) => {
+    const auth = { Authorization: `Bearer ${E2E.token}`, "Content-Type": "application/json" };
+    const task = await (await fetch(`${E2E.api}/api/leads/tasks`, {
+      method: "POST", headers: auth,
+      body: JSON.stringify({ name: "E2E why runs", products: ["instant coffee"], countries: ["AU"], sources: ["osm", "web_search", "wikidata"], enabled: false }),
+    })).json();
+    const base = { task_id: task.id, started_at: "2026-12-10T06:15:00+00:00", finished_at: "2026-12-10T06:17:00+00:00" };
+    await agentPost("/internal/agent/runs", { ...base, source: "osm", status: "ok", found: 0, new_leads: 0,
+      details: { notes: ["Map search skipped: this task has no cities. Add cities (one per line) in Edit to use it"] } });
+    await agentPost("/internal/agent/runs", { ...base, source: "web_search", status: "ok", found: 67, new_leads: 3,
+      details: { notes: ["Searches 13–24 of 74 for this task (the next run continues from there)"],
+                 dropped: { already_checked: 62, junk_site: 3 }, sent: { added: 2, review: 1 } } });
+    await agentPost("/internal/agent/runs", { ...base, source: "wikidata", status: "failed", found: 0, new_leads: 0,
+      error: "RuntimeError: " + "Wikidata was too busy to answer for US. ".repeat(12) });
+    await agentPost("/internal/agent/heartbeat", { version: "0.2.1", info: {} });
+
+    await login(page);
+    await expect(page.getByText("Agent online · v0.2.1")).toBeVisible();
+    await page.getByRole("tab", { name: "Search tasks" }).click();
+    const card = page.locator(".ld-card", { hasText: "E2E why runs" });
+    await card.getByRole("button", { name: "Runs" }).click();
+    const runs = card.locator(".ld-runs");
+    await expect(runs).toContainText("this task has no cities");
+    await expect(runs).toContainText("Sent: 2 new in the lists · 1 new, in the Review queue");
+    await expect(runs).toContainText("Dropped: 62 already checked in the last 30 days · 3 not a company site");
+    await expect(runs).toContainText("Searches 13–24 of 74");
+    // The long error wraps inside the card instead of making the page scroll sideways
+    const width = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(width).toBeLessThanOrEqual(1);
+  });
+});

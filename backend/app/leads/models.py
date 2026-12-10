@@ -53,6 +53,8 @@ class TaskRun(Base):
     found: Mapped[int] = mapped_column(Integer, default=0)
     new_leads: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text)
+    # notes from the source, companies dropped (reason -> count), what happened to the leads sent (added, review...)
+    details: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class Company(Base):

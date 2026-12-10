@@ -1,7 +1,7 @@
 import os
 from dataclasses import dataclass, field
 
-VERSION = "0.1.0"
+VERSION = "0.2.1"
 
 
 def _env(name: str, default: str = "") -> str:
@@ -21,6 +21,10 @@ class AgentConfig:
     max_pages_per_site: int = field(default_factory=lambda: int(_env("AGENT_MAX_PAGES_PER_SITE", "6")))
     concurrency: int = field(default_factory=lambda: int(_env("AGENT_CONCURRENCY", "4")))
     max_queries_per_run: int = field(default_factory=lambda: int(_env("AGENT_MAX_QUERIES_PER_RUN", "12")))
+    # Seconds between web searches. Free search engines block servers that search too fast.
+    search_delay: float = field(default_factory=lambda: float(_env("AGENT_SEARCH_DELAY", "7")))
+    # Shops from the map with no website, phone or email: how many to look up on the web per run.
+    max_site_lookups: int = field(default_factory=lambda: int(_env("AGENT_MAX_SITE_LOOKUPS", "20")))
     recheck_days: int = field(default_factory=lambda: int(_env("AGENT_RECHECK_DAYS", "30")))
     poll_seconds: int = field(default_factory=lambda: int(_env("AGENT_POLL_SECONDS", "60")))
     # Headless browser fallback for JavaScript websites (needs Playwright + Chromium). Off by default: uses ~300-500 MB.

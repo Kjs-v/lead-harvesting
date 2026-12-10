@@ -79,6 +79,8 @@ services:
       AGENT_PER_DOMAIN_DELAY: ${AGENT_PER_DOMAIN_DELAY:-5}
       AGENT_MAX_PAGES_PER_SITE: ${AGENT_MAX_PAGES_PER_SITE:-6}
       AGENT_MAX_QUERIES_PER_RUN: ${AGENT_MAX_QUERIES_PER_RUN:-12}
+      AGENT_SEARCH_DELAY: ${AGENT_SEARCH_DELAY:-7}              # seconds between web searches (free engines block fast ones)
+      AGENT_MAX_SITE_LOOKUPS: ${AGENT_MAX_SITE_LOOKUPS:-20}     # map shops without contacts looked up on the web, per run
       AGENT_RECHECK_DAYS: ${AGENT_RECHECK_DAYS:-30}
       AGENT_POLL_SECONDS: ${AGENT_POLL_SECONDS:-60}
       AGENT_BROWSER: ${AGENT_BROWSER:-0}

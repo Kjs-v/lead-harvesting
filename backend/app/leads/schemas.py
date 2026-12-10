@@ -1,3 +1,4 @@
+import json
 from datetime import date, datetime
 from typing import Annotated, Literal
 
@@ -54,6 +55,7 @@ class RunOut(BaseModel):
     found: int
     new_leads: int
     error: str | None
+    details: dict | None = None
 
 
 # ---------- Agent ingest ----------
@@ -108,6 +110,7 @@ class IngestRequest(BaseModel):
 
 class IngestResult(BaseModel):
     results: dict[str, str]  # external_key -> added | merged | seen | suppressed | blocked | skipped
+    review: list[str] = []   # the "added" ones that went to the Review queue
 
 
 class RunReport(BaseModel):
@@ -119,6 +122,14 @@ class RunReport(BaseModel):
     found: int = 0
     new_leads: int = 0
     error: Annotated[str, Field(max_length=1000)] | None = None
+    details: dict | None = None
+
+    @field_validator("details")
+    @classmethod
+    def _details_small(cls, v: dict | None) -> dict | None:
+        if v is not None and len(json.dumps(v, default=str)) > 8000:
+            raise ValueError("details too large")
+        return v
 
 
 class Heartbeat(BaseModel):

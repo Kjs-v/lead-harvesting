@@ -1,0 +1,59 @@
+# STRESS TEST ONLY: a separate, temporary copy of the Leads backend with its OWN empty database.
+# It never touches the real Leads data (project "kjs-leads"), and nothing here is reachable from outside.
+# Same CPU and memory limits as the real Leads, so the numbers match what the real site can do.
+#
+#   Run:     bash stress.sh            (from this folder)
+#   Remove:  docker compose -f docker-compose.stress.yml down -v
+name: kjs-leads-stress
+
+services:
+  backend:
+    build: ../backend
+    environment:
+      LEADS_DATABASE_URL: postgresql+psycopg://kjs:stress-only@db:5432/kjs_leads
+      LEADS_AGENT_SECRET: ${STRESS_SECRET:?run through stress.sh}
+      LEADS_ADMIN_TOKEN: ${STRESS_TOKEN:?run through stress.sh}
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 384m          # same as the real backend
+    cpus: 0.5
+    networks: [internal]
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: kjs_leads
+      POSTGRES_USER: kjs
+      POSTGRES_PASSWORD: stress-only   # throwaway database, internal network only
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=30"]
+    volumes:
+      - stress-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kjs -d kjs_leads"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    shm_size: 128m
+    mem_limit: 512m          # same as the real database
+    cpus: 0.5
+    networks: [internal]
+
+  # The load generator: acts like the agent and like many salespeople. Started by stress.sh only.
+  loadgen:
+    image: python:3.12-slim
+    profiles: ["run"]
+    volumes:
+      - ../stress:/stress:ro
+    working_dir: /stress
+    mem_limit: 256m
+    cpus: 0.5                # kept small so the main website keeps its CPU
+    networks: [internal, egress]   # egress only to install httpx once
+
+volumes:
+  stress-db:
+
+networks:
+  internal:
+    internal: true
+  egress:

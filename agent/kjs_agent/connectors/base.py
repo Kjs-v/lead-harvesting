@@ -21,6 +21,9 @@ class Finding:
     snippet: str | None = None
     requirement: str | None = None
     buyer_hint: str | None = None
+    social: dict[str, str] = field(default_factory=dict)  # links shown to sales (never opened by the agent)
+    brand: str | None = None             # chain or operator name (map shops), used to find the head office's website
+    brand_wikidata: str | None = None    # Wikidata id of that chain, e.g. "Q7837"
 
 
 class Connector(Protocol):

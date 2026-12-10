@@ -17,8 +17,19 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-COUNTRIES = ["AE", "SA", "GB", "DE", "NG", "EG", "AU", "MA", "TR", "MX"]
-PRODUCTS = ["instant coffee", "agglomerated instant coffee", "spray-dried instant coffee", "wafers", "biscuits", "chocolate"]
+COUNTRIES_FEW = ["AE", "SA", "GB", "DE", "NG", "EG", "AU", "MA", "TR", "MX"]
+# --global: importing countries across every region
+COUNTRIES_GLOBAL = [
+    "AE", "SA", "QA", "KW", "OM", "BH", "JO", "LB", "IQ", "IR", "IL", "TR", "EG", "MA", "DZ", "TN", "LY", "SD",
+    "NG", "GH", "CI", "SN", "CM", "KE", "TZ", "UG", "ET", "ZA", "AO", "MZ", "ZW", "ZM",
+    "GB", "IE", "DE", "FR", "NL", "BE", "ES", "PT", "IT", "PL", "CZ", "RO", "GR", "SE", "NO", "DK", "FI", "AT", "CH", "UA", "RU",
+    "US", "CA", "MX", "GT", "CO", "PE", "CL", "AR", "EC", "DO", "JM",
+    "PK", "BD", "LK", "NP", "MY", "SG", "ID", "PH", "TH", "VN", "MM", "KH", "CN", "HK", "TW", "KR", "JP", "KZ", "UZ",
+    "AU", "NZ", "FJ", "PG",
+]
+PRODUCTS_ALL = ["instant coffee", "agglomerated instant coffee", "spray-dried instant coffee", "wafers", "biscuits", "chocolate"]
+PRODUCTS_COFFEE = ["Agglomerated Instant Coffee", "Spray-Dried Instant Coffee"]
+COUNTRIES, PRODUCTS = COUNTRIES_FEW, PRODUCTS_ALL  # set from the command line in main()
 TYPES = ["importer", "distributor", "wholesaler", "retail_chain", "brand"]
 SYL = ["ka", "lo", "mi", "ze", "ru", "ta", "no", "vi", "sa", "be", "qu", "do", "fe", "gi", "ho", "ju", "xo", "pa", "we", "yi"]
 rng = random.Random(42)
@@ -37,9 +48,9 @@ def make_lead(i: int, prefix: str) -> dict:
     contacts = [] if i % 7 == 0 else [{"email": f"buy@{dom}", "email_badge": "likely"}]
     return {"external_key": f"{prefix}:{i}", "source": rng.choice(["osm", "wikidata", "web_search"]), "kind": kind,
             "name": name, "website": f"https://{dom}/", "country": country, "city": word().title(),
-            "buyer_type": rng.choice(TYPES), "products": rng.sample(PRODUCTS, 2), "units": ["unit1"],
+            "buyer_type": rng.choice(TYPES), "products": rng.sample(PRODUCTS, rng.choice([1, 2])), "units": ["unit1"],
             "evidence_url": f"https://{dom}/contact", "contacts": contacts,
-            "requirement": "Looking for supplier of instant coffee, 1 container" if kind == "active_demand" else None}
+            "requirement": f"Looking for supplier of {rng.choice(PRODUCTS).lower()}, 1 x 40ft container" if kind == "active_demand" else None}
 
 
 class Stats:
@@ -162,7 +173,14 @@ async def main():
     ap.add_argument("--secret", required=True)
     ap.add_argument("--leads", type=int, default=20000)
     ap.add_argument("--seconds", type=float, default=30)
+    ap.add_argument("--products", choices=["coffee", "all"], default="all",
+                    help="coffee = only Agglomerated and Spray-Dried Instant Coffee")
+    ap.add_argument("--global-countries", action="store_true", help="spread leads over ~90 countries in every region")
     a = ap.parse_args()
+    global COUNTRIES, PRODUCTS
+    COUNTRIES = COUNTRIES_GLOBAL if a.global_countries else COUNTRIES_FEW
+    PRODUCTS = PRODUCTS_COFFEE if a.products == "coffee" else PRODUCTS_ALL
+    print(f"Fake leads: products={PRODUCTS}, {len(COUNTRIES)} countries", flush=True)
     api = Api(a.url, a.token, a.secret)
     pr = lambda *x: print(*x, flush=True)
 

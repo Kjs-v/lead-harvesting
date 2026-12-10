@@ -109,6 +109,8 @@ export interface Run {
   found: number;
   new_leads: number;
   error: string | null;
+  /** Notes from the source, companies dropped (reason -> count), what happened to the leads sent. */
+  details?: { notes?: string[]; dropped?: Record<string, number>; sent?: Record<string, number> } | null;
 }
 
 export interface BlockEntry {

@@ -1,4 +1,5 @@
-"""Agent's local working memory (SQLite): what was already processed, and leads waiting to be sent."""
+"""Agent's local working memory (SQLite): what was already processed, leads waiting to be sent, where each task's
+list of searches got to, and websites already looked up for shops without one."""
 import json
 import sqlite3
 import time
@@ -12,7 +13,24 @@ class Store:
             CREATE TABLE IF NOT EXISTS processed(key TEXT PRIMARY KEY, at REAL NOT NULL, had_contact INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, payload TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
                                               created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS rotation(task_id INTEGER PRIMARY KEY, pos INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS site_lookup(key TEXT PRIMARY KEY, website TEXT NOT NULL, at REAL NOT NULL);
         """)
+
+    def rotation_get(self, task_id: int) -> int:
+        row = self.db.execute("SELECT pos FROM rotation WHERE task_id=?", (task_id,)).fetchone()
+        return row[0] if row else 0
+
+    def rotation_set(self, task_id: int, pos: int) -> None:
+        self.db.execute("INSERT OR REPLACE INTO rotation(task_id, pos) VALUES(?,?)", (task_id, pos))
+
+    def lookup_get(self, key: str, days: int) -> str | None:
+        """A website found earlier for this shop or brand ("" = looked, none found). None = not looked up lately."""
+        row = self.db.execute("SELECT website, at FROM site_lookup WHERE key=?", (key,)).fetchone()
+        return row[0] if row and time.time() - row[1] < days * 86400 else None
+
+    def lookup_set(self, key: str, website: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO site_lookup(key, website, at) VALUES(?,?,?)", (key, website, time.time()))
 
     def recently_processed(self, key: str, days: int) -> bool:
         row = self.db.execute("SELECT at FROM processed WHERE key=?", (key,)).fetchone()
