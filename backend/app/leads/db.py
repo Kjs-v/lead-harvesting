@@ -34,7 +34,9 @@ def make_engine(url: str):
 # Columns added after the first release. create_all() makes new tables but never changes existing ones, so these
 # are added at start-up when missing. Safe to run any number of times; existing data is not touched.
 NEW_COLUMNS = [("leads_task_runs", "details", "JSON"), ("leads_contacts", "department", "VARCHAR(20)"),
-               ("leads_search_tasks", "feed_urls", "JSON DEFAULT '[]'")]  # old tasks get an empty list, not NULL
+               ("leads_search_tasks", "feed_urls", "JSON DEFAULT '[]'"),
+               ("leads_companies", "search_text", "VARCHAR(700)"),
+               ("leads_companies", "alert_at", "TIMESTAMP WITH TIME ZONE")]  # old tasks get an empty list, not NULL
 
 
 def upgrade_schema(engine) -> list[str]:
@@ -54,6 +56,21 @@ def upgrade_schema(engine) -> list[str]:
                 continue
             added.append(f"{table}.{column}")
     return added
+
+
+def fill_search_text(engine, batch: int = 1000) -> int:
+    """Fill search_text for companies saved before 0.3 (new ones get it when saved). Safe to run at every start."""
+    from .normalize import fold
+    done = 0
+    while True:
+        with engine.begin() as conn:
+            rows = conn.execute(text("SELECT id, name, city FROM leads_companies WHERE search_text IS NULL LIMIT :n"),
+                                {"n": batch}).all()
+            if not rows:
+                return done
+            conn.execute(text("UPDATE leads_companies SET search_text = :t WHERE id = :id"),
+                         [{"id": r.id, "t": fold(f"{r.name} {r.city or ''}")[:700]} for r in rows])
+            done += len(rows)
 
 
 def configure(factory: sessionmaker) -> None:

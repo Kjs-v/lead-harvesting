@@ -1,14 +1,14 @@
 """Core lead logic: ingest from the agent, duplicate detection and merge, scoring, deletion."""
 from datetime import datetime, timezone
 
-from rapidfuzz import fuzz
+from rapidfuzz import fuzz, process
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from . import scoring
 from .config import settings
 from .models import BlockEntry, Company, Contact, Evidence, SearchTask, Suppression
-from .normalize import normalize_domain, normalize_email, normalize_name, phone_e164, suppression_hash
+from .normalize import fold, normalize_domain, normalize_email, normalize_name, phone_e164, suppression_hash
 from .schemas import LeadIn
 
 BADGE_RANK = {"dead": 0, "guessed": 1, "unconfirmed": 2, "likely": 3, "verified": 4}
@@ -82,9 +82,14 @@ def _find_existing(db: Session, domain, emails, phones, norm_name, country) -> t
         if c and not (c.domain and domain and c.domain != domain):
             return c, None
         if country:
-            for cand in db.scalars(select(Company).where(Company.country == country).limit(5000)):
-                if cand.normalized_name and fuzz.token_sort_ratio(cand.normalized_name, norm_name) >= FUZZY_THRESHOLD:
-                    return None, cand
+            # Only id and name of up to 5000 companies in the country, compared in one fast call (rapidfuzz's C code).
+            # Loading full rows and comparing in a Python loop made each saved lead slower as the database grew.
+            rows = db.execute(select(Company.id, Company.normalized_name).where(
+                Company.country == country, Company.normalized_name != "").limit(5000)).all()
+            best = process.extractOne(norm_name, {cid: name for cid, name in rows if name},
+                                      scorer=fuzz.token_sort_ratio, score_cutoff=FUZZY_THRESHOLD)
+            if best:
+                return None, db.get(Company, best[2])
     return None, None
 
 
@@ -145,6 +150,7 @@ def ingest(db: Session, item: LeadIn) -> str:
             setattr(company, attr, val)
     if domain and not company.domain:
         company.domain = domain
+    company.search_text = fold(f"{company.name} {company.city or ''}")[:700]
     company.products = sorted({*company.products, *[p.lower() for p in item.products]})[:30]
     company.units = sorted({*company.units, *item.units})
     company.social_links = {**item.social_links, **company.social_links}
@@ -175,6 +181,7 @@ def ingest(db: Session, item: LeadIn) -> str:
             db.add(new)
             existing.append(new)
 
+    was_hot = not created and not company.in_review and scoring.is_hot(company)
     db.add(Evidence(company=company, task_id=item.task_id, source=item.source, kind=item.kind, url=item.evidence_url,
                     snippet=item.snippet, requirement=item.requirement, external_key=item.external_key, found_at=now))
     db.flush()
@@ -195,6 +202,9 @@ def ingest(db: Session, item: LeadIn) -> str:
             company.score_reasons = [*company.score_reasons,
                                      f"review: buyer type '{(company.buyer_type or 'unknown').replace('_', ' ')}' "
                                      f"is not one this task asked for ({', '.join(sorted(wanted)).replace('_', ' ')})"]
+    # Pop-up for sales: a lead that just became hot, or any new buy request / tender, also from a company we know.
+    if not company.in_review and scoring.is_hot(company) and (not was_hot or item.kind in ("active_demand", "tender")):
+        company.alert_at = now
     return "added" if created else "merged"
 
 

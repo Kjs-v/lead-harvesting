@@ -237,6 +237,45 @@ test.describe("alerts", () => {
   });
 });
 
+test.describe("v0.3 alerts", () => {
+  test("a new buyer request from a company already in the list pops up", async ({ page }) => {
+    await page.addInitScript(() => {
+      const shown: { title: string; body?: string }[] = [];
+      (window as unknown as { __shown: typeof shown }).__shown = shown;
+      class FakeNotification {
+        static permission = "granted";
+        static async requestPermission() { return "granted"; }
+        onclick: (() => void) | null = null;
+        constructor(title: string, opts?: { body?: string }) { shown.push({ title, body: opts?.body }); }
+        close() {}
+      }
+      Object.defineProperty(window, "Notification", { value: FakeNotification });
+    });
+    // A plain prospect saved before the page is opened
+    await agentPost("/internal/agent/leads", { leads: [{
+      external_key: "e2e:lisbon-1", source: "osm", kind: "prospect", name: "Lisbon Snack Distribution",
+      website: "https://lisbonsnack-e2e.pt", country: "PT", buyer_type: "distributor", products: [], units: [],
+      contacts: [{ email: "info@lisbonsnack-e2e.pt", email_badge: "unconfirmed" }],
+    }] });
+    await page.clock.install();
+    await login(page);
+    await page.getByRole("button", { name: /Turn on alerts|Alerts on/ }).click();
+    await expect(page.getByRole("button", { name: "🔔 Alerts on" })).toBeVisible();
+    await page.clock.runFor(31_000);
+    await page.evaluate(() => { (window as unknown as { __shown: unknown[] }).__shown.length = 0; });
+
+    // The same company (same website) now asks to buy: merged into the old lead, and still a pop-up.
+    await agentPost("/internal/agent/leads", { leads: [{
+      external_key: "e2e:lisbon-rfq", source: "news_feeds", kind: "active_demand", name: "Lisbon Snack Distribution",
+      website: "https://lisbonsnack-e2e.pt", country: "PT", products: ["wafers"], units: ["unit2"],
+      requirement: "Looking for suppliers of wafers", contacts: [],
+    }] });
+    await page.clock.runFor(31_000);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __shown: { title: string; body: string }[] }).__shown))
+      .toEqual([{ title: "🔥 New buyer request", body: "Lisbon Snack Distribution · PT · wafers" }]);
+  });
+});
+
 test.describe("review fixes", () => {
   test("a buyer request still pops up when 300 other leads arrive right after it", async ({ page }) => {
     await page.addInitScript(() => {

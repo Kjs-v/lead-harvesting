@@ -99,3 +99,78 @@ def test_old_database_gets_new_columns_with_safe_values():
     with engine.begin() as c:
         assert c.execute(text("SELECT feed_urls FROM leads_search_tasks")).scalar() == "[]"
     assert upgrade_schema(engine) == []
+
+
+def test_k4_search_ignores_accents_and_turkish_i(client):
+    _send(client, lead("osm:tr", name="Gıda Dağıtım A.Ş.", website="https://gida.example", country="TR", city="İstanbul",
+                       contacts=[{"phone": "+90 212 555 0101", "phone_badge": "likely"}]))
+    found = lambda q: client.get("/api/leads", params={"q": q}).json()["total"]
+    assert found("istanbul") == found("İstanbul") == found("ISTANBUL") == 1
+    assert found("gida dagitim") == 1 and found("Gıda") == 1
+    assert found("ankara") == 0
+
+
+def test_old_companies_get_search_text_on_start():
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.pool import StaticPool
+
+    from app.leads.db import fill_search_text
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    with engine.begin() as c:
+        c.execute(text("CREATE TABLE leads_companies (id INTEGER PRIMARY KEY, name VARCHAR(300), city VARCHAR(100), "
+                       "search_text VARCHAR(700))"))
+        c.execute(text("INSERT INTO leads_companies VALUES (1, 'Café Ñandú', 'İzmir', NULL), (2, 'Done', NULL, 'done')"))
+    assert fill_search_text(engine, batch=1) == 1
+    assert fill_search_text(engine) == 0
+    with engine.begin() as c:
+        assert c.execute(text("SELECT search_text FROM leads_companies ORDER BY id")).scalars().all() == [
+            "cafe nandu izmir", "done"]
+
+
+def test_csv_date_is_really_utc():
+    from datetime import datetime, timedelta, timezone
+
+    from app.leads.router_dashboard import _utc
+    ist = timezone(timedelta(hours=5, minutes=30))  # what PostgreSQL gives when the connection is in India time
+    assert _utc(datetime(2026, 12, 17, 9, 0, tzinfo=ist)).strftime("%Y-%m-%d %H:%M") == "2026-12-17 03:30"
+    assert _utc(datetime(2026, 12, 17, 9, 0)).strftime("%H:%M") == "09:00"  # SQLite: already UTC
+
+
+def _alerts(client, since):
+    r = client.get("/api/leads/alerts", params={"since": since}).json()
+    return r, [c["name"] for c in r["items"]]
+
+
+def test_alerts_for_new_requests_from_known_companies_and_review_approvals(client):
+    start = client.get("/api/leads/alerts").json()
+    assert start["items"] == [] and start["now"]
+    since = start["now"]
+    # 1. An existing ordinary prospect...
+    _send(client, lead("osm:1", name="Bello Foods Ltd", products=[], buyer_type=None,
+                       contacts=[{"email": "x@bellofoods.ng", "email_badge": "unconfirmed"}]))
+    r, names = _alerts(client, since)
+    assert names == []  # not hot: no pop-up
+    since = r["now"]
+    # ...later posts a buy request: pop-up, although the company is not new.
+    _send(client, lead("rfq:1", kind="active_demand", requirement="2 containers of wafers"))
+    r, names = _alerts(client, since)
+    assert names == ["Bello Foods Ltd"]
+    since = r["now"]
+    # The same company merged again with plain prospect evidence: already hot, no second pop-up.
+    _send(client, lead("osm:2"))
+    r, names = _alerts(client, since)
+    assert names == []
+    since = r["now"]
+    # 2. A hot lead held in Review pops up only when a manager approves it.
+    tid = client.post("/api/leads/tasks", json={"name": "t", "sources": ["osm"], "min_score": 100}).json()["id"]
+    _send(client, lead("rfq:2", task_id=tid, kind="active_demand", name="Accra Sweets", website="https://accra.example",
+                       country="GH", requirement="Need wafers",
+                       contacts=[{"phone": "+233 24 129 4537", "phone_badge": "likely"}]))
+    review = client.get("/api/leads", params={"in_review": "true"}).json()["items"]
+    (held,) = [c for c in review if c["name"] == "Accra Sweets"]
+    r, names = _alerts(client, since)
+    assert names == []
+    since = r["now"]
+    assert client.post(f"/api/leads/{held['id']}/review", params={"approve": "true"}).status_code == 200
+    r, names = _alerts(client, since)
+    assert names == ["Accra Sweets"] and r["items"][0]["alert_at"]

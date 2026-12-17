@@ -8,11 +8,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from . import service
+from . import scoring, service
+from .normalize import fold
 from .auth import StaffUser, require_manager, require_staff
 from .db import get_db
 from .models import Activity, AgentStatus, BlockEntry, Company, Contact, Evidence, SearchTask, TaskRun
-from .schemas import (ActivityIn, BlockIn, BlockOut, CompanyDetail, CompanyPage, LeadPatch, RunOut, TaskIn, TaskOut)
+from .schemas import (ActivityIn, AlertPage, BlockIn, BlockOut, CompanyDetail, CompanyPage, LeadPatch, RunOut, TaskIn, TaskOut)
 
 router = APIRouter(prefix="/api/leads", tags=["leads"])
 
@@ -69,6 +70,7 @@ def _filtered(user: StaffUser, category, status, country, unit, product, buyer_t
     if q:
         like = f"%{q.lower()}%"
         s = s.where(or_(func.lower(Company.name).like(like), func.lower(Company.domain).like(like), func.lower(Company.city).like(like),
+                        Company.search_text.like(f"%{fold(q)}%"),  # "istanbul" finds "İstanbul" on any database
                         Company.id.in_(select(Contact.company_id).where(or_(func.lower(Contact.email).like(like), Contact.phone_e164.like(like)))),
                         Company.id.in_(select(Evidence.company_id).where(func.lower(Evidence.requirement).like(like)))))
     return s
@@ -109,6 +111,27 @@ def list_leads(f: dict = Depends(_filters), sort: Literal["score", "newest", "fo
     return {"total": total, "items": items}
 
 
+def _utc(d: datetime) -> datetime:
+    """PostgreSQL gives times in the connection's time zone and SQLite gives them without one (already UTC)."""
+    return d.astimezone(timezone.utc) if d.tzinfo else d
+
+
+@router.get("/alerts", response_model=AlertPage)
+def alerts(since: datetime | None = None, db: Session = Depends(get_db), user: StaffUser = Depends(require_staff)):
+    """Hot leads that became worth a pop-up after `since` (server time), oldest first. Without `since`: none, only
+    the server's time to start from. Ask again with since = the last item's alert_at while `more` is true, else
+    with since = `now`."""
+    now = datetime.now(timezone.utc)
+    if since is None:
+        return {"now": now, "items": [], "more": False}
+    since = since.astimezone(timezone.utc) if since.tzinfo else since.replace(tzinfo=timezone.utc)
+    limit = 200
+    items = db.scalars(_visible(select(Company), user).where(Company.alert_at > since, Company.alert_at <= now,
+                                                             Company.in_review.is_(False))
+                       .options(selectinload(Company.contacts)).order_by(Company.alert_at, Company.id).limit(limit + 1)).all()
+    return {"now": now, "items": items[:limit], "more": len(items) > limit}
+
+
 @router.get("/export.csv")
 def export_csv(f: dict = Depends(_filters), db: Session = Depends(get_db), user: StaffUser = Depends(require_staff)):
     def cell(v) -> str:
@@ -132,7 +155,7 @@ def export_csv(f: dict = Depends(_filters), db: Session = Depends(get_db), user:
             "; ".join(x.phone_e164 for x in live if x.whatsapp and x.phone_e164),
             " | ".join(e.requirement for e in c.evidence if e.requirement)[:1000],
             " ".join(e.url for e in c.evidence if e.url)[:1000], c.assigned_to,
-            c.created_at.strftime("%Y-%m-%d %H:%M") if c.created_at else ""]])
+            _utc(c.created_at).strftime("%Y-%m-%d %H:%M") if c.created_at else ""]])
     return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="leads.csv"'})
 
@@ -153,8 +176,11 @@ def update_lead(company_id: int, body: LeadPatch, db: Session = Depends(get_db),
         raise HTTPException(403, "Only managers can assign leads to others")
     if data.get("status") and data["status"] != c.status:
         db.add(Activity(company_id=c.id, user_id=user.id, type="status", body=f"{c.status} → {data['status']}"))
+    released = data.get("in_review") is False and c.in_review
     for k, v in data.items():
         setattr(c, k, v)
+    if released and scoring.is_hot(c):  # out of Review while hot: sales hear about it now
+        c.alert_at = datetime.now(timezone.utc)
     db.commit()
     return get_lead(company_id, db, user)
 
@@ -195,6 +221,8 @@ def review_decision(company_id: int, approve: bool, db: Session = Depends(get_db
     if approve:
         c.in_review = False
         c.possible_duplicate_of = None
+        if scoring.is_hot(c):  # held back in Review until now: sales hear about it at approval
+            c.alert_at = datetime.now(timezone.utc)
     else:
         service.delete_company(db, c, reason="rejected")
     db.commit()

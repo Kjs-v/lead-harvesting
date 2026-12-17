@@ -63,6 +63,10 @@ class Company(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(300))
     normalized_name: Mapped[str] = mapped_column(String(300), index=True)
+    search_text: Mapped[str | None] = mapped_column(String(700))  # normalize.fold(name + city), for the search box
+    # When this lead last became worth a pop-up for sales: a new buy request or tender, a score reaching the hot
+    # level, or approval from Review while hot. The Leads page polls /api/leads/alerts for newer ones.
+    alert_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     domain: Mapped[str | None] = mapped_column(String(253), unique=True)
     website: Mapped[str | None] = mapped_column(String(500))
     country: Mapped[str | None] = mapped_column(String(2), index=True)

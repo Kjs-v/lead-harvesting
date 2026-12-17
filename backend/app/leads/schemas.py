@@ -229,6 +229,7 @@ class CompanyOut(BaseModel):
     social_links: dict
     created_at: datetime
     updated_at: datetime
+    alert_at: datetime | None = None
     contacts: list[ContactOut]
 
 
@@ -241,6 +242,12 @@ class CompanyDetail(CompanyOut):
 class CompanyPage(BaseModel):
     total: int
     items: list[CompanyOut]
+
+
+class AlertPage(BaseModel):
+    now: datetime
+    items: list[CompanyOut]
+    more: bool
 
 
 class LeadPatch(BaseModel):

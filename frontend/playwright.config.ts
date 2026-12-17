@@ -8,7 +8,8 @@ export const E2E = {
   token: "e2e-token",
   secret: "e2e0".repeat(16), // 64 chars, test only
   api: "http://127.0.0.1:8099",
-  web: "http://localhost:5199",
+  // E2E_WEB_PORT: another port when 5199 is taken by something else on this PC
+  web: `http://localhost:${process.env.E2E_WEB_PORT || 5199}`,
 };
 const db = path.join(os.tmpdir(), `kjs_leads_e2e_${Date.now()}.db`).replace(/\\/g, "/");
 const python = path.resolve(import.meta.dirname, "../.venv/Scripts/python.exe");
@@ -43,7 +44,7 @@ export default defineConfig({
       },
     },
     {
-      command: "npx vite --port 5199 --strictPort",
+      command: `npx vite --port ${process.env.E2E_WEB_PORT || 5199} --strictPort`,
       url: E2E.web,
       reuseExistingServer: false,
       timeout: 60_000,

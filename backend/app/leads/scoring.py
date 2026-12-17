@@ -2,6 +2,11 @@
 from datetime import datetime, timedelta, timezone
 
 USABLE = {"verified", "likely", "unconfirmed"}
+HOT_SCORE = 80  # a lead at or above this score pops up for sales (frontend alerts.ts uses the same number)
+
+
+def is_hot(company) -> bool:
+    return company.category == "active_demand" or (company.score or 0) >= HOT_SCORE
 BUYER_TYPES_FIT = {"importer", "distributor", "wholesaler", "retail_chain"}
 
 

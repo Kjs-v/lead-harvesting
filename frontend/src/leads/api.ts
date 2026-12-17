@@ -64,6 +64,8 @@ export function query(f: LeadFilters): string {
 
 export const api = {
   leads: (f: LeadFilters) => call<{ total: number; items: Company[] }>("GET", `/api/leads?${query(f)}`),
+  alerts: (since?: string) =>
+    call<{ now: string; items: Company[]; more: boolean }>("GET", `/api/leads/alerts${since ? `?since=${encodeURIComponent(since)}` : ""}`),
   lead: (id: number) => call<CompanyDetail>("GET", `/api/leads/${id}`),
   updateLead: (id: number, patch: Partial<Pick<Company, "status" | "assigned_to" | "follow_up_at" | "nurture_until" | "in_review">>) =>
     call<CompanyDetail>("PATCH", `/api/leads/${id}`, patch),

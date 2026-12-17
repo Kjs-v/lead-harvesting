@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS leads_companies (
 	id SERIAL NOT NULL, 
 	name VARCHAR(300) NOT NULL, 
 	normalized_name VARCHAR(300) NOT NULL, 
+	search_text VARCHAR(700), 
+	alert_at TIMESTAMP WITH TIME ZONE, 
 	domain VARCHAR(253), 
 	website VARCHAR(500), 
 	country VARCHAR(2), 
@@ -69,6 +71,8 @@ CREATE INDEX IF NOT EXISTS ix_leads_companies_category ON leads_companies (categ
 CREATE INDEX IF NOT EXISTS ix_leads_companies_assigned_to ON leads_companies (assigned_to);
 
 CREATE INDEX IF NOT EXISTS ix_leads_companies_normalized_name ON leads_companies (normalized_name);
+
+CREATE INDEX IF NOT EXISTS ix_leads_companies_alert_at ON leads_companies (alert_at);
 
 CREATE TABLE IF NOT EXISTS leads_search_tasks (
 	id SERIAL NOT NULL, 

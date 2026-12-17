@@ -72,6 +72,7 @@ export interface Company {
   social_links: Record<string, string>;
   created_at: string;
   updated_at: string;
+  alert_at?: string | null;
   contacts: Contact[];
 }
 

@@ -38,6 +38,13 @@ def normalize_name(name: str | None) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+def fold(text: str | None) -> str:
+    """Text simplified for searching: no accents, no case, Turkish dotted / dotless i as plain i.
+    'İstanbul Gıda' -> 'istanbul gida', so typing 'istanbul gida' finds it on any database."""
+    s = "".join(ch for ch in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", s.casefold().replace("ı", "i")).strip()
+
+
 def normalize_email(email: str | None) -> str | None:
     if not email:
         return None
