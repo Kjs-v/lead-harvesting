@@ -74,6 +74,7 @@ services:
       AGENT_SEARXNG_URL: http://searxng:8080
       AGENT_OLLAMA_URL: ${AGENT_OLLAMA_URL:-}                  # empty = rules only (no AI)
       AGENT_OLLAMA_MODEL: ${AGENT_OLLAMA_MODEL:-qwen2.5:3b}
+      AGENT_AI_LIST_CHUNKS: ${AGENT_AI_LIST_CHUNKS:-20}         # with AI on: list/PDF parts the AI splits, per document
       AGENT_BOT_INFO_URL: ${AGENT_BOT_INFO_URL:-https://kjsindia.com/bot}
       AGENT_CONCURRENCY: ${AGENT_CONCURRENCY:-2}
       AGENT_PER_DOMAIN_DELAY: ${AGENT_PER_DOMAIN_DELAY:-5}
