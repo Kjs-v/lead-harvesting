@@ -108,3 +108,39 @@ async def test_malformed_port_is_blocked_not_a_crash():
     assert lead and lead["contacts"][0]["phone"] == "+61293744000"  # the real phone before a guessed info@
     assert lead["contacts"][-1]["email_badge"] == "guessed"
     await ctx.fetcher.close()
+
+
+async def test_lead_that_keeps_breaking_the_website_is_set_aside_without_blocking_the_rest():
+    from kjs_agent.main import SERVER_FAIL_LIMIT
+
+    ctx, site = Ctx(None), Site()
+    real = site.send_leads
+
+    async def breaks_on_poison(leads):
+        if any(l["name"] == "Poison" for l in leads):
+            site.calls.append([l["name"] for l in leads])
+            raise _status_error(500)
+        return await real(leads)
+
+    site.send_leads = breaks_on_poison
+    ctx.store.outbox_add(_leads("Poison", "B"))
+    results, ok = await flush_outbox(ctx, site)
+    assert ok and results == {"k:B": "added"}          # B is not held back by the broken lead
+    assert ctx.store.outbox_size() == 1                 # the broken one waits for the next round
+    for _ in range(SERVER_FAIL_LIMIT - 2):
+        ctx.store.outbox_add(_leads("C"))
+        assert (await flush_outbox(ctx, site))[0] == {"k:C": "added"}
+    ctx.store.outbox_add(_leads("D"))
+    results, ok = await flush_outbox(ctx, site)
+    assert results == {"k:D": "added", "k:Poison": "error: website kept failing on this lead"}
+    assert ctx.store.outbox_size() == 0 and ctx.store.outbox_refused() == 1
+
+
+async def test_server_error_on_every_lead_counts_nothing():
+    ctx, site = Ctx(None), Site()
+    ctx.store.outbox_add(_leads("A", "B"))
+    site.error = _status_error(502)
+    for _ in range(30):
+        assert (await flush_outbox(ctx, site))[1] is False
+    site.error = None
+    assert (await flush_outbox(ctx, site)) == ({"k:A": "added", "k:B": "added"}, True)

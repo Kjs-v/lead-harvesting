@@ -129,3 +129,42 @@ async def test_enrich_sends_departments_and_people():
     order = [c.get("department") for c in contacts]
     assert order.index("management") < order.index("general")
     await ctx.fetcher.close()
+
+
+# ---- Review fixes: headings, places and products are not people; emails match whole name parts ----
+
+import pytest  # noqa: E402
+
+from kjs_agent.pipeline.contacts import _matches_name  # noqa: E402
+
+
+@pytest.mark.parametrize("text", [
+    "Sales Office: New York\nTel: +1 212 555 0101",
+    "Hong Kong - Export Department",
+    "Dubai Branch\nSales & Marketing\n+971 4 555 1234",
+    "Jebel Ali\nPurchase Department",
+    "Premium Basmati Rice\nExport Quality\nIndian Spices\nSales Director",
+    "Supply Chain Solutions\nGreen Logistics Partner",
+    "Green Valley\nSales",
+])
+def test_headings_places_and_products_are_not_people(text):
+    assert find_people(text, "AE") == []
+
+
+@pytest.mark.parametrize("email,name,mine", [
+    ("marketing@acme.com", "Mark Johnson", False),
+    ("jordan.lee@acme.com", "Dan Smith", False),
+    ("j.smith@acme.com", "John Smith", True),
+    ("jsmith@acme.com", "John Smith", True),
+    ("johnsmith@acme.com", "John Smith", True),
+    ("hans.mueller@acme.de", "Hans Müller", True),
+])
+def test_email_matches_whole_name_parts_only(email, name, mine):
+    assert _matches_name(email, name) is mine
+
+
+def test_shared_mailbox_is_never_one_persons():
+    mark = find_people("Mark Johnson - Purchase Manager\nmarketing@acme.com")[0]
+    assert mark.email is None and mark.department == "purchasing"
+    assert find_people("Ali Hassan – CEO\nquality@acme.com")[0].email is None
+    assert find_people("Ali Hassan – CEO\na.hassan@acme.com")[0].email == "a.hassan@acme.com"

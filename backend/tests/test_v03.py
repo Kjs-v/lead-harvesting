@@ -136,12 +136,29 @@ def test_csv_date_is_really_utc():
     assert _utc(datetime(2026, 12, 17, 9, 0)).strftime("%H:%M") == "09:00"  # SQLite: already UTC
 
 
+_SHOWN: set = set()
+
+
 def _alerts(client, since):
+    """Like the page: alerts already shown (lead id + alert time) are skipped, because each check reads a little
+    back (ALERT_LAG) so a lead saved late in a slow batch is not missed."""
     r = client.get("/api/leads/alerts", params={"since": since}).json()
-    return r, [c["name"] for c in r["items"]]
+    fresh = [c for c in r["items"] if (c["id"], c["alert_at"]) not in _SHOWN]
+    _SHOWN.update((c["id"], c["alert_at"]) for c in r["items"])
+    return r, [c["name"] for c in fresh]
+
+
+def test_alerts_read_a_little_back_so_late_saved_leads_are_not_missed(client):
+    from datetime import datetime
+
+    from app.leads.router_dashboard import ALERT_LAG
+    r = client.get("/api/leads/alerts", params={"since": "2026-01-01T00:00:00Z"}).json()
+    behind = datetime.now(datetime.fromisoformat(r["now"]).tzinfo) - datetime.fromisoformat(r["now"])
+    assert ALERT_LAG.total_seconds() >= 60 and behind >= ALERT_LAG
 
 
 def test_alerts_for_new_requests_from_known_companies_and_review_approvals(client):
+    _SHOWN.clear()
     start = client.get("/api/leads/alerts").json()
     assert start["items"] == [] and start["now"]
     since = start["now"]
@@ -174,3 +191,22 @@ def test_alerts_for_new_requests_from_known_companies_and_review_approvals(clien
     assert client.post(f"/api/leads/{held['id']}/review", params={"approve": "true"}).status_code == 200
     r, names = _alerts(client, since)
     assert names == ["Accra Sweets"] and r["items"][0]["alert_at"]
+
+
+def test_alert_index_is_added_to_an_existing_table():
+    from sqlalchemy import create_engine, inspect, text
+
+    from app.leads.db import upgrade_indexes
+    engine = create_engine("sqlite://")
+    with engine.begin() as c:
+        c.execute(text("CREATE TABLE leads_companies (id INTEGER PRIMARY KEY, alert_at TIMESTAMP)"))
+    assert upgrade_indexes(engine) == ["ix_leads_companies_alert_at"]
+    assert upgrade_indexes(engine) == []
+    assert "ix_leads_companies_alert_at" in {ix["name"] for ix in inspect(engine).get_indexes("leads_companies")}
+
+
+def test_alert_read_point_never_moves_back_before_the_page_opened(client):
+    from datetime import datetime
+    start = client.get("/api/leads/alerts").json()["now"]
+    r = client.get("/api/leads/alerts", params={"since": start}).json()
+    assert datetime.fromisoformat(r["now"]) >= datetime.fromisoformat(start)

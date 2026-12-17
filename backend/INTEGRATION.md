@@ -23,7 +23,7 @@ The module is self-contained: copy three folders and change **one function** for
    ```
    *Sales* see their assigned leads plus unassigned ones; *managers* see all and manage tasks and block lists.
 5. **Create the tables** once: run `backend/migrations/leads_schema_postgres.sql` on the production database, or turn it into an Alembic migration if the site uses Alembic. All tables start with `leads_`, so they cannot clash.
-   If the Leads tables already exist from the standalone version, also call `upgrade_schema(engine)` and then
+   If the Leads tables already exist from the standalone version, also call `upgrade_schema(engine)`, `upgrade_indexes(engine)` and then
    `fill_search_text(engine)` from `app.leads.db` once at start (or write the same as an Alembic migration): they add
    the columns of later versions (`NEW_COLUMNS` in `db.py`) and fill the search text of older leads.
 6. **Settings** (environment variables, see `backend/.env.example`):

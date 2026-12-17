@@ -47,9 +47,20 @@ class Store:
     def outbox_add(self, leads: list[dict]) -> None:
         self.db.executemany("INSERT INTO outbox(payload, created) VALUES(?,?)", [(json.dumps(l), time.time()) for l in leads])
 
-    def outbox_take(self, n: int = 50) -> list[tuple[int, dict]]:
-        rows = self.db.execute("SELECT id, payload FROM outbox WHERE attempts < ? ORDER BY id LIMIT ?", (SET_ASIDE, n)).fetchall()
+    def outbox_take(self, n: int = 50, after: int = 0) -> list[tuple[int, dict]]:
+        rows = self.db.execute("SELECT id, payload FROM outbox WHERE attempts < ? AND id > ? ORDER BY id LIMIT ?",
+                               (SET_ASIDE, after, n)).fetchall()
         return [(i, json.loads(p)) for i, p in rows]
+
+    def outbox_failed(self, ids: list[int], limit: int) -> list[int]:
+        """These leads made the website fail while others went through: count it. Returns the ids that have now
+        failed `limit` times, which are set aside so one broken lead can't hold up the outbox for ever."""
+        self.db.executemany("UPDATE outbox SET attempts = attempts + 1 WHERE id=?", [(i,) for i in ids])
+        bad = [i for (i,) in self.db.execute(
+            f"SELECT id FROM outbox WHERE attempts >= ? AND attempts < ? AND id IN ({','.join('?' * len(ids))})",
+            (limit, SET_ASIDE, *ids)).fetchall()] if ids else []
+        self.outbox_set_aside(bad)
+        return bad
 
     def outbox_done(self, ids: list[int]) -> None:
         self.db.executemany("DELETE FROM outbox WHERE id=?", [(i,) for i in ids])

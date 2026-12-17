@@ -27,7 +27,13 @@ NUMBERED = re.compile(r"^\d{1,4}[.)]\s")
 COMPANY_WORD = re.compile(
     r"\b(?:ltd|limited|llc|l\.l\.c|inc|corp|corporation|company|gmbh|ag|kg|sarl|s\.a\.r\.l|sas|s\.a|srl|s\.r\.l|spa|"
     r"s\.p\.a|bv|b\.v|nv|plc|pty|pvt|fze|fzco|fzc|fz-llc|est\.|establishment|trading|traders|wll|w\.l\.l|"
-    r"a\.s|kft|ltda|s\.l|sl|oy|ab|aps|sp\. z o\.o|sdn bhd|bhd|tbk|jsc|ooo|co\.)(?![\w])\.?", re.I)
+    r"a\.s|kft|ltda|s\.l|sl|aps|sp\. z o\.o|sdn bhd|bhd|tbk|jsc|ooo|co\.)(?![\w])\.?", re.I)
+# Short endings that are also ordinary words ("Ahmed Ab Rahman", "Oy Road") count only when written as a company does.
+COMPANY_WORD_CASED = re.compile(r"\b(?:AB|Oy|OY)\b")
+# Small words a company name may have in lower case ("Bank of Ceylon", "Société de Boissons").
+NAME_LINK_WORDS = {"of", "and", "for", "the", "de", "du", "des", "la", "le", "les", "el", "al", "y", "e", "et", "und",
+                   "von", "van", "der", "den", "di", "da", "do", "dos", "das", "del", "en", "&", "a", "an", "bin", "bint"}
+PHONE_RUN = re.compile(r"\+?\(?\d[\d\s().\-/]{5,}\d")
 LABEL = re.compile(r"^(?:tel|tél|phone|fax|mob|mobile|cell|gsm|e-?mail|courriel|web|website|site|www|url|address|"
                    r"adresse|add|p\.?\s?o\.?\s?box|contact|whatsapp|teléfono|telefono|direcci[oó]n|products?|activity)\b", re.I)
 # Lines about the list owner, not a company in the list.
@@ -48,7 +54,11 @@ def _starts_company(line: str) -> bool:
         return False
     if sum(ch.isdigit() for ch in line) > len(line) / 3:
         return False
-    return bool(COMPANY_WORD.search(line))
+    # A name, not a sentence: "General Trading of rice and spices" describes the company above it.
+    words = re.findall(r"[^\W\d_][\w'’.-]*", line)
+    if any(w[0].islower() and w.lower() not in NAME_LINK_WORDS and not COMPANY_WORD.fullmatch(w) for w in words):
+        return False
+    return bool(COMPANY_WORD.search(line) or COMPANY_WORD_CASED.search(line))
 
 
 def split_by_rules(lines: list[str]) -> list[tuple[int, int]]:
@@ -67,12 +77,14 @@ def split_by_rules(lines: list[str]) -> list[tuple[int, int]]:
         # Inside a block (a PDF that lost its blank lines), a company-name line starts a new entry only once the
         # current entry already has a contact: an address line such as "Near Trading Post Road", printed before
         # the contacts, does not cut a company in two. A line about the list owner always starts its own piece.
+        # After a header about the list owner (it has no contact of its own), the first company line starts an entry.
         first, has_contact = block[0], _has_contact(lines[block[0]])
+        owner_piece = bool(OWNER_NAME.search(lines[block[0]]))
         for i in block[1:]:
             line = lines[i].strip()
-            if OWNER_NAME.search(line) or (has_contact and _starts_company(line)):
+            if OWNER_NAME.search(line) or ((has_contact or owner_piece) and _starts_company(line)):
                 out.append((first, i - 1))
-                first, has_contact = i, _has_contact(line)
+                first, has_contact, owner_piece = i, _has_contact(line), bool(OWNER_NAME.search(line))
             else:
                 has_contact = has_contact or _has_contact(line)
         out.append((first, block[-1]))
@@ -80,7 +92,11 @@ def split_by_rules(lines: list[str]) -> list[tuple[int, int]]:
 
 
 def _has_contact(line: str) -> bool:
-    return "@" in line or bool(WEB_RE.search(line)) or sum(ch.isdigit() for ch in line) >= 7
+    """An email, a website or a phone-shaped run of 7+ digits. Address numbers ("Plot 12, Sector 18, Noida 201301")
+    are not a contact."""
+    if "@" in line or WEB_RE.search(line):
+        return True
+    return any(sum(ch.isdigit() for ch in m) >= 7 for m in PHONE_RUN.findall(line))
 
 
 def _owner_host(source_url: str) -> str:
@@ -154,13 +170,20 @@ async def split_with_ai(lines: list[str], ai, max_chunks: int) -> tuple[list[tup
         got = await ai.split_list(part) if n < max_chunks else None
         if got:
             used += 1
-            ranges += [(start + a, start + b, name) for a, b, name in got]
-            # Lines the AI left out may still hold a company it missed: rules read those gaps.
-            covered = 0
-            for a, b, _ in [*got, (len(part), len(part), None)]:
-                if a > covered:
-                    ranges += [(start + covered + x, start + covered + y, None) for x, y in split_by_rules(part[covered:a])]
-                covered = max(covered, b + 1)
+            ranges += [(start + a, start + b, None) for a, b in split_by_rules(part[:got[0][0]])]  # before the first
+            for k, (a, b, name) in enumerate(got):
+                # Lines after an entry, up to the next one: the AI often gives only the name line, so the contact
+                # lines just below it are the entry's own. Rules read the gap; a piece that starts with a new
+                # company name is a company the AI missed.
+                nxt = got[k + 1][0] if k + 1 < len(got) else len(part)
+                gap = part[b + 1:nxt]
+                pieces = split_by_rules(gap)
+                if pieces and not _starts_company(gap[pieces[0][0]].strip()):
+                    b = b + 1 + pieces[0][1]
+                    pieces = pieces[1:]
+                ranges.append((start + a, start + b, name))
+                gap_start = start + got[k][1] + 1
+                ranges += [(gap_start + x, gap_start + y, None) for x, y in pieces]
         else:
             ranges += [(start + a, start + b, None) for a, b in split_by_rules(part)]
     return ranges, used

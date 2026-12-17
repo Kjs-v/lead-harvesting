@@ -4,6 +4,7 @@ Rules only (no AI), in several languages. Like extract.py, nothing here invents 
 their name and title are on the page, and an email or phone is linked to them only when it is printed next to them.
 """
 import re
+import unicodedata
 from dataclasses import dataclass
 
 from .extract import find_emails, find_phones
@@ -39,7 +40,7 @@ TITLE_RULES: list[tuple[str, re.Pattern]] = [
         r"vendite|marketing|account manager|\bsatış\b|\bsatis\b", re.I)),
     ("management", re.compile(
         r"managing director|\bm\.?d\.?\b|\bceo\b|chief executive|\bcoo\b|chief operating|general manager|\bg\.?m\.?\b|"
-        r"\bowner\b|co-?founder|\bfounder\b|\bpresident\b|chairman|chairperson|\bdirector\b|\bpartner\b|proprietor|"
+        r"\bowner\b|co-?founder|\bfounder\b|\bpresident\b|chairman|chairperson|\bdirector\b|managing partner|proprietor|"
         r"gesch[aä]ftsf[uü]hrer\w*|inhaber\w*|vorstand|directeur g[eé]n[eé]ral|\bg[eé]rant\b|\bpdg\b|"
         r"director general|gerente general|\bgerente\b|amministratore delegato|genel m[uü]d[uü]r|"
         r"المدير العام|مدير عام|الرئيس التنفيذي", re.I)),
@@ -61,6 +62,44 @@ NOT_NAME_WORDS = {
     "view", "profile", "learn", "click", "here", "welcome", "meet", "member", "members", "partner", "partners",
     "einkauf", "vertrieb", "kontakt", "geschäftsführer", "geschaftsfuhrer", "inhaber", "achats", "compras", "ventas",
 }
+# A job title names a person's position, not just a department: "Purchase Manager" is a title, "Purchase Department",
+# "Sales Office" or "Sales & Marketing" is not (those are headings, and the line next to them is a place or a product).
+PERSON_TITLE = re.compile(
+    r"manager|director|\bhead\b|chief|officer|\bceo\b|\bcoo\b|\bcfo\b|\bm\.?d\.?\b|\bg\.?m\.?\b|\bowner\b|founder|"
+    r"president|chairman|chairperson|managing partner|\bbuyer\b|purchaser|executive|coordinator|specialist|proprietor|"
+    r"supervisor|\bkam\b|leiter|leiterin|gesch[aä]ftsf[uü]hrer|inhaber|vorstand|eink[aä]ufer|responsable|directeur|"
+    r"directrice|g[eé]rant|\bpdg\b|acheteu[rs]e?|\bjefe\b|\bjefa\b|gerente|comprador|amministratore|responsabile|"
+    r"m[uü]d[uü]r|uzman|inkoper|manager|مدير|الرئيس", re.I)
+TITLE_MAX_WORDS = 6
+# Words in names that are not people: products, places and business words that come up next to job titles.
+NOT_NAME_WORDS |= {
+    "rice", "spices", "spice", "basmati", "premium", "quality", "solutions", "logistics", "valley", "branch", "store",
+    "shop", "market", "supermarket", "centre", "center", "house", "brand", "brands", "export", "imports", "exports",
+    "fresh", "organic", "natural", "dairy", "bakery", "sweets", "snacks", "chocolate", "biscuits", "wafers", "beverage",
+    "drinks", "juice", "water", "oil", "sugar", "flour", "halal", "kosher", "industries", "industry", "factory",
+    "warehouse", "distribution", "distributors", "wholesale", "retail", "trade", "traders", "enterprises", "holding",
+    "holdings", "corporation", "corp", "north", "south", "east", "west", "central", "free", "zone", "port", "airport",
+    "new", "york", "hong", "kong", "united", "kingdom", "states", "emirates", "arabia", "republic", "africa", "europe",
+    "asia", "middle", "region", "regional", "head", "our", "your", "all", "contact", "us",
+}
+# Shared mailboxes that are never one person's, even when printed right under a name.
+SHARED_MAILBOX = {
+    "quality", "qa", "qc", "hr", "careers", "career", "jobs", "job", "recruitment", "admin", "support", "help",
+    "accounts", "account", "finance", "billing", "invoice", "invoices", "marketing", "press", "media", "pr", "export",
+    "exports", "import", "imports", "orders", "order", "enquiry", "enquiries", "inquiry", "inquiries", "office",
+    "hello", "contact", "contacts", "team", "service", "services", "customerservice", "customercare", "care", "webmaster",
+    "noreply", "no-reply", "legal", "compliance", "it", "logistics", "shipping", "operations", "ops", "reception",
+    "mail", "email", "feedback", "complaints", "privacy", "security", "web", "online", "shop", "store",
+}
+
+
+def _personal(email: str) -> bool:
+    """Not a department or shared mailbox, so it can belong to one person."""
+    local = email.split("@", 1)[0].lower().split("+")[0]
+    words = {w for w in re.split(r"[._\-\d]+", local) if w} | {re.sub(r"[._\-\d]+", "", local)}
+    return not department_of_email(email) and not (words & SHARED_MAILBOX)
+
+
 SEPARATORS = re.compile(r"\s+[-–—|·•]\s+|[:,;()/|–—]|\s{2,}")
 
 
@@ -110,7 +149,8 @@ def _clean_name(part: str) -> str | None:
 def _title_in(part: str) -> str | None:
     """The part itself when it reads like a job title (short and matching a title rule)."""
     part = re.sub(r"\s+", " ", part).strip(" .\t")
-    if 2 <= len(part) <= 70 and department_of_title(part) and not find_emails(part):
+    if (2 <= len(part) <= 70 and len(part.split()) <= TITLE_MAX_WORDS and PERSON_TITLE.search(part)
+            and department_of_title(part) and not find_emails(part)):
         return part
     return None
 
@@ -127,10 +167,22 @@ def _name_and_title(line: str) -> tuple[str | None, str | None]:
     return name, title
 
 
+def _fold(s: str) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFKD", s.lower()) if not unicodedata.combining(ch))
+
+
 def _matches_name(email: str, name: str) -> bool:
-    local = email.split("@", 1)[0].lower()
-    words = [w.lower() for w in re.split(r"[\s\-]+", name) if len(w) > 2]
-    return any(w in local for w in words)
+    """The email is built from this person's name: whole name parts only ('john.smith@', 'jsmith@', 'smith.j@',
+    'johnsmith@'), never a piece inside another word (Mark is not 'marketing@', Dan is not 'jordan@')."""
+    local = _fold(email.split("@", 1)[0]).split("+")[0]
+    parts = [p for p in re.split(r"[^a-z]+", _fold(name)) if len(p) >= 2]
+    if not parts:
+        return False
+    tokens = {t for t in re.split(r"[._\-\d]+", local) if t}
+    first, last = parts[0], parts[-1]
+    joined = re.sub(r"[._\-\d]+", "", local)
+    shapes = {first + last, first[0] + last, first + last[0], last + first, last + first[0]}
+    return bool(tokens & set(parts)) or joined in shapes
 
 
 def find_people(text: str, region: str | None = None, limit: int = 10) -> list[Person]:
@@ -162,8 +214,8 @@ def find_people(text: str, region: str | None = None, limit: int = 10) -> list[P
         stop = min(last + 4, cards[k + 1][0] if k + 1 < len(cards) else len(lines))
         window = "\n".join(lines[first:stop])
         emails = sorted(find_emails(window))
-        own = [e for e in emails if _matches_name(e, name)]
-        email = own[0] if len(own) == 1 else (emails[0] if len(emails) == 1 and not department_of_email(emails[0]) else None)
+        own = [e for e in emails if _matches_name(e, name) and _personal(e)]
+        email = own[0] if len(own) == 1 else (emails[0] if len(emails) == 1 and _personal(emails[0]) else None)
         phones = sorted(find_phones(window, region))
         phone = phones[0] if len(phones) == 1 else None
         found[name.lower()] = Person(name=name, role=title[:120], department=department_of_title(title), email=email,
@@ -174,7 +226,7 @@ def find_people(text: str, region: str | None = None, limit: int = 10) -> list[P
     all_emails = find_emails(text)
     for p in found.values():
         if p.email is None:
-            own = [e for e in all_emails if _matches_name(e, p.name) and not department_of_email(e)]
+            own = [e for e in all_emails if _matches_name(e, p.name) and _personal(e)]
             if len(own) == 1:
                 p.email = own[0]
     return list(found.values())

@@ -77,6 +77,7 @@ export function useHotLeadAlerts(onOpen: (id: number) => void) {
   useEffect(() => {
     if (state !== "on") return;
     let stopped = false;
+    since.current = null; // alerts were off: start from now, don't pop up everything that came in meanwhile
 
     const check = async () => {
       try {

@@ -34,7 +34,7 @@ Finds buyers for KJS India on public websites worldwide and puts them in a **Lea
 |---|---|
 | Contacts | ✅ Department of each email (purchase@ → Purchasing, md@ → Management, sales@, info@), named people with job titles in several languages (MD, GM, Purchase Manager, Einkaufsleiter, Responsable Achats…), an email/phone linked to a person only when printed in their own card. Purchasing first. Name-only people kept ("MD: Jane Doe"). Reads Leadership/Board/Impressum pages |
 | Official lists and PDFs | ✅ Split per company even when the PDF lost its blank lines; the list owner's own contacts (embassy, chamber, page header/footer) left out. Optional AI says which lines are which company; contacts still read by rules |
-| New source | ✅ News and buy-request feeds (RSS / Atom): Google Alerts, buy-lead sites, tender portals with a feed. Only buy requests and tenders for the wanted products |
+| New source | ✅ News and buy-request feeds (RSS / Atom): buy-lead sites, tender portals and news sites with a feed (not Google Alerts: Google's robots.txt closes it to programs). Only buy requests and tenders for the wanted products |
 | Leads page | ✅ Filters "Has purchasing contact", "Has MD/GM name"; department tags; search ignores accents and Turkish İ/ı |
 | Fixes | ✅ No lost leads in long website outages · one bad lead no longer blocks a batch · malformed addresses no longer crash a company · alerts for buy requests from known companies and for approvals from Review · Windows batch alerts sound again · Android alerts · duplicate check ~5× faster · CSV date really UTC |
 

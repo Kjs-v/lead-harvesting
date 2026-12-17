@@ -139,3 +139,43 @@ async def test_connector_uses_ai_and_says_so():
     fs = await conn.find({"directory_urls": [SRC], "countries": ["AE"]}, Ctx())
     assert "Al Noor Foodstuff Trading LLC" in {f.name for f in fs}
     assert conn.notes and conn.notes[0].startswith("AI split 1 part(s)")
+
+
+# ---- Review fixes ----
+
+def _names(text, region="AE"):
+    return [(f.name, f.emails) for f in blocks_from_text(text, "https://x.gov/list.pdf", region)]
+
+
+def test_description_line_does_not_take_the_companys_contacts():
+    text = "ABC Foodstuff LLC\nTel: +971 4 555 1234\nGeneral Trading of rice and spices\nEmail: abc@abcfood.ae"
+    assert _names(text) == [("ABC Foodstuff LLC", ["abc@abcfood.ae"])]
+
+
+def test_address_numbers_are_not_a_contact():
+    text = "Sharma Foods Pvt Ltd\nPlot 12, Sector 18, Noida 201301\nOpp. Sharma Trading Co.\nEmail: a@sharmafoods.in"
+    assert _names(text, "IN") == [("Sharma Foods Pvt Ltd", ["a@sharmafoods.in"])]
+
+
+def test_first_company_after_owner_header_is_kept():
+    text = ("Embassy of India, Dubai – Commercial Wing\nList of Importers\nAl Maya Trading LLC\nEmail: info@almaya.ae\n"
+            "Gulf Foods LLC\nEmail: sales@gulffoods.ae")
+    assert _names(text) == [("Al Maya Trading LLC", ["info@almaya.ae"]), ("Gulf Foods LLC", ["sales@gulffoods.ae"])]
+
+
+def test_ai_name_only_ranges_keep_the_contact_lines_below():
+    import asyncio
+
+    from kjs_agent.connectors.directory import entries_to_findings, split_with_ai
+
+    lines = ["Al Maya Trading LLC", "Tel: +971 4 555 2222", "Email: info@almaya.ae",
+             "Gulf Foods LLC", "Email: sales@gulffoods.ae", "Tel: +971 4 555 3333"]
+
+    class AI:
+        async def split_list(self, part):
+            return [(0, 0, "Al Maya Trading LLC"), (3, 3, "Gulf Foods LLC")]
+
+    ranges, used = asyncio.run(split_with_ai(lines, AI(), 5))
+    found = entries_to_findings(lines, ranges, "https://x.gov/list.pdf", "AE")
+    assert used == 1 and [(f.name, f.emails) for f in found] == [
+        ("Al Maya Trading LLC", ["info@almaya.ae"]), ("Gulf Foods LLC", ["sales@gulffoods.ae"])]

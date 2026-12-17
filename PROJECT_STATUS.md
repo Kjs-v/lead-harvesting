@@ -171,7 +171,7 @@ An agent that searches public websites around the world for **buyers of KJS Indi
 - With AI on, the AI says which lines belong to which company (line numbers and the name only). Its answer is checked;
   contacts are always read by rules. With AI off (the server default) the improved rules do it.
 
-**New source: news and buy-request feeds** (RSS / Atom: Google Alerts, buy-lead sites, tender portals with a feed).
+**New source: news and buy-request feeds** (RSS / Atom: buy-lead sites, tender portals and news sites with a feed). Google Alerts feeds can't be used: google.com/robots.txt closes `/alerts/` to programs, and the agent follows robots.txt.
 Only items that mention a wanted product and ask to buy, or are tenders, become leads.
 
 **Fixes:** no lost leads in long website outages; one refused lead no longer blocks a batch; malformed website
@@ -183,6 +183,20 @@ at 20,000 companies); search ignores accents and Turkish İ/ı (K4); CSV date re
 tender readers for sites without feeds; UN Comtrade.
 
 **Tests:** 137 agent, 30 backend, 28 browser. All pass.
+
+**Review fixes (same day, before deploy).** A code review of the branch found these, all fixed with tests:
+- People: headings, places and products ("Sales Office: New York", "Premium Basmati Rice") were read as people; now a
+  real job title is needed. Emails go to a person only when built from whole parts of their name (Mark no longer
+  gets marketing@), and shared mailboxes (quality@, hr@ …) never go to one person.
+- Lists: a description line ("General Trading of rice and spices") no longer takes a company's contacts; address
+  numbers are not a phone; the first company after an embassy header is kept; with AI splitting, the contact lines
+  under a name-only answer stay with that company.
+- Feeds: the item's own page is the evidence link (not its comments feed); relative links work; "Tender coconut
+  water" is not a tender. Google Alerts can't be used (google.com/robots.txt), so the form no longer suggests it.
+- Alerts: a lead saved late in a slow batch is no longer missed (the check reads 2 minutes back); the alert index is
+  added to existing databases; turning alerts off and on doesn't pop up the backlog.
+- Outbox: a lead that keeps making the website fail (5xx) is set aside after 20 rounds instead of blocking all.
+- Leads page: new look (tab counts, filter chips, status pills, phone cards); a guessed info@ is listed last.
 
 ## 4. How the agent works today (short)
 

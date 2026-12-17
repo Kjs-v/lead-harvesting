@@ -58,6 +58,25 @@ def upgrade_schema(engine) -> list[str]:
     return added
 
 
+# Indexes added after a table already existed: create_all() never adds them to an existing table.
+NEW_INDEXES = [
+    ("ix_leads_companies_alert_at", "leads_companies", "alert_at"),
+]
+
+
+def upgrade_indexes(engine) -> list[str]:
+    """Create any missing NEW_INDEXES (PostgreSQL and SQLite both know CREATE INDEX IF NOT EXISTS)."""
+    added = []
+    insp = inspect(engine)
+    tables = set(insp.get_table_names())
+    for name, table, column in NEW_INDEXES:
+        if table in tables and name not in {ix["name"] for ix in insp.get_indexes(table)}:
+            with engine.begin() as conn:
+                conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({column})"))
+            added.append(name)
+    return added
+
+
 def fill_search_text(engine, batch: int = 1000) -> int:
     """Fill search_text for companies saved before 0.3 (new ones get it when saved). Safe to run at every start."""
     from .normalize import fold

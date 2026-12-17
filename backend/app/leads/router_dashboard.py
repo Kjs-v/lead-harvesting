@@ -116,17 +116,25 @@ def _utc(d: datetime) -> datetime:
     return d.astimezone(timezone.utc) if d.tzinfo else d
 
 
+ALERT_LAG = timedelta(minutes=2)
+
+
 @router.get("/alerts", response_model=AlertPage)
 def alerts(since: datetime | None = None, db: Session = Depends(get_db), user: StaffUser = Depends(require_staff)):
     """Hot leads that became worth a pop-up after `since` (server time), oldest first. Without `since`: none, only
-    the server's time to start from. Ask again with since = the last item's alert_at while `more` is true, else
-    with since = `now`."""
-    now = datetime.now(timezone.utc)
-    if since is None:
-        return {"now": now, "items": [], "more": False}
+    the point to start from. Ask again with since = the last item's alert_at while `more` is true, else with
+    since = `now`.
+
+    `now` is ALERT_LAG behind the clock: alert_at is the time a lead was processed, but the row is only visible once
+    its whole batch is saved, which can be later. Reading a little back means such a lead is still found next time;
+    the page skips alerts it has already shown (lead id + alert_at), so the overlap is harmless."""
+    clock = datetime.now(timezone.utc)
+    if since is None:  # the page just opened: nothing from before this moment pops up
+        return {"now": clock, "items": [], "more": False}
     since = since.astimezone(timezone.utc) if since.tzinfo else since.replace(tzinfo=timezone.utc)
+    now = max(clock - ALERT_LAG, since)  # never back past where the page started (or already read)
     limit = 200
-    items = db.scalars(_visible(select(Company), user).where(Company.alert_at > since, Company.alert_at <= now,
+    items = db.scalars(_visible(select(Company), user).where(Company.alert_at > since, Company.alert_at <= clock,
                                                              Company.in_review.is_(False))
                        .options(selectinload(Company.contacts)).order_by(Company.alert_at, Company.id).limit(limit + 1)).all()
     return {"now": now, "items": items[:limit], "more": len(items) > limit}

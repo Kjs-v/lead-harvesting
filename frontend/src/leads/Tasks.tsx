@@ -70,7 +70,7 @@ function TaskForm({ initial, onSaved, onCancel }: { initial: Task; onSaved: () =
       )}
       {t.sources.includes("news_feeds") && (
         <label>Feed links, RSS or Atom (one per line)
-          <ListInput multiline rows={3} value={t.feed_urls} onChange={(v) => set({ feed_urls: v })} placeholder="https://www.google.com/alerts/feeds/… (Google Alerts: choose Deliver to RSS feed)" />
+          <ListInput multiline rows={3} value={t.feed_urls} onChange={(v) => set({ feed_urls: v })} placeholder="RSS / Atom feed of a tender portal, buy-lead site or trade news site (not Google Alerts: Google closes it to programs)" />
           <span className="ld-muted">Only items that mention the products above and ask to buy, or are tenders, become leads.</span>
         </label>
       )}

@@ -93,3 +93,42 @@ async def test_feed_lead_goes_through_enrich_as_active_demand():
     assert lead["kind"] == "active_demand" and lead["country"] == "AE"
     assert lead["evidence_url"] == "https://buyleads.example/rfq/123"
     assert {c.get("email") for c in lead["contacts"]} >= {"buying@gulfcafe.ae"}
+
+
+# ---- Review fixes ----
+
+def test_atom_prefers_the_items_own_page_over_comments_and_attachments():
+    body = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>RFQ: wafers wanted</title>
+      <link rel="alternate" href="https://news.example/a"/><link rel="replies" href="https://news.example/a/comments.xml"/>
+      <link rel="enclosure" href="https://news.example/a.pdf"/><summary>Importer looking for supplier of wafers</summary></entry></feed>"""
+    assert parse_feed(body)[0]["link"] == "https://news.example/a"
+
+
+def test_relative_link_is_read_against_the_feed_address_and_odd_schemes_dropped():
+    body = b"""<feed xmlns="http://www.w3.org/2005/Atom">
+      <entry><title>a</title><link href="/rel/b"/></entry><entry><title>b</title><link href="javascript:alert(1)"/></entry></feed>"""
+    items = parse_feed(body, "https://tenders.example/feed.xml")
+    assert [i["link"] for i in items] == ["https://tenders.example/rel/b", ""]
+
+
+def test_tender_coconut_water_is_not_a_tender():
+    task = {"products": ["coconut water"]}
+    news = {"title": "Tender coconut water sales rise in summer", "link": "https://n.example/1", "text": "Prices up."}
+    assert item_to_finding(news, task, "https://n.example/feed", None) is None
+    real = {"title": "Tender notice: supply of coconut water to hospitals", "link": "https://t.example/9", "text": ""}
+    assert item_to_finding(real, task, "https://t.example/feed", None).kind == "tender"
+
+
+def test_google_alerts_feed_is_explained_not_fetched():
+    import asyncio
+
+    class Fetcher:
+        async def get(self, url):
+            raise AssertionError("must not fetch a robots.txt-closed feed")
+
+    class Ctx:
+        fetcher = Fetcher()
+
+    c = FeedConnector()
+    assert asyncio.run(c.find({"feed_urls": ["https://www.google.com/alerts/feeds/1/2"]}, Ctx())) == []
+    assert "robots.txt" in c.notes[0]

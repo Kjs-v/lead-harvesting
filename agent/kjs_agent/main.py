@@ -47,37 +47,61 @@ class Context:
 
 # The website answered "this request is wrong": sending the same lead again will fail the same way.
 REFUSED = {400, 413, 422}
+SERVER_FAIL_LIMIT = 20  # a lead that makes the website fail this often, while other leads go through, is set aside
 
 
 def _refused(e: Exception) -> bool:
     return isinstance(e, httpx.HTTPStatusError) and e.response.status_code in REFUSED
 
 
+def _server_failed(e: Exception) -> bool:
+    """The website answered but failed (5xx, or a reply that is not JSON, such as a proxy error page). It may be
+    down, or one lead in the batch may be breaking it: sending one by one tells which."""
+    return (isinstance(e, httpx.HTTPStatusError) and e.response.status_code >= 500) or isinstance(e, ValueError)
+
+
 async def flush_outbox(ctx: Context, site: WebsiteClient) -> tuple[dict[str, str], bool]:
     """Send everything waiting in the outbox. Returns (results per lead, whether the website could be reached).
     Website down or busy: every lead stays in the outbox, however long it takes. Website refuses a batch: the leads
-    are sent one by one, so one bad lead can't hold back the others, and only the refused one is set aside."""
+    are sent one by one, so one bad lead can't hold back the others, and only the refused one is set aside.
+    Website fails (5xx) on a batch: also one by one. A lead that fails while others go through is counted, and set
+    aside after SERVER_FAIL_LIMIT such rounds; if none goes through, the website is down and nothing is counted."""
     results: dict[str, str] = {}
-    while batch := ctx.store.outbox_take(50):
+    after = 0  # leads that failed in this round stay for the next round; read on past them
+    while batch := ctx.store.outbox_take(50, after):
+        after = batch[-1][0]
         try:
             results.update(await site.send_leads([p for _, p in batch]))
             ctx.store.outbox_done([i for i, _ in batch])
             continue
         except Exception as e:
-            if not _refused(e):
+            if not (_refused(e) or _server_failed(e)):
                 log.warning("Could not send leads to the website (%s); will retry", type(e).__name__)
                 return results, False
+        failed: list[tuple[int, dict]] = []
+        went_through = 0
         for i, payload in batch:
             try:
                 results.update(await site.send_leads([payload]))
                 ctx.store.outbox_done([i])
+                went_through += 1
             except Exception as e:
-                if not _refused(e):
+                if _refused(e):
+                    ctx.store.outbox_set_aside([i])
+                    results[payload.get("external_key", "")] = f"error: refused ({e.response.status_code})"
+                    log.warning("The website refused lead %s (%s); set aside", payload.get("name"), e.response.status_code)
+                elif _server_failed(e):
+                    failed.append((i, payload))
+                else:
                     log.warning("Could not send leads to the website (%s); will retry", type(e).__name__)
                     return results, False
-                ctx.store.outbox_set_aside([i])
-                results[payload.get("external_key", "")] = f"error: refused ({e.response.status_code})"
-                log.warning("The website refused lead %s (%s); set aside", payload.get("name"), e.response.status_code)
+        if failed and not went_through:
+            log.warning("The website is failing (server error); will retry")
+            return results, False
+        for i in ctx.store.outbox_failed([i for i, _ in failed], SERVER_FAIL_LIMIT):
+            payload = dict(failed)[i]
+            results[payload.get("external_key", "")] = "error: website kept failing on this lead"
+            log.warning("The website kept failing on lead %s; set aside", payload.get("name"))
     return results, True
 
 
