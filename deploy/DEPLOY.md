@@ -274,7 +274,22 @@ docker compose restart searxng        # SearXNG reads its settings file only whe
 ```
 
 **Check the containers were rebuilt.** The `CREATED` column of `docker compose ps` should say "seconds/minutes ago" for
-`agent`, `backend` and `web`. The badge on the Leads page shows the agent's version, for example **Agent online · v0.2.1**.
+`agent`, `backend` and `web`. The badge on the Leads page shows the agent's version, for example **Agent online · v0.3.0**.
+
+### Version 0.3 notes
+
+- **Take the backup first** (`bash backup.sh`). At start the backend adds four columns by itself:
+  `leads_contacts.department`, `leads_search_tasks.feed_urls`, `leads_companies.search_text` and
+  `leads_companies.alert_at`, then fills `search_text` for the leads already there (a few seconds for thousands of
+  leads). Existing data isn't changed.
+- **Rebuild all three containers** (`agent`, `backend`, `web`): the Leads page has new filters, department tags, the
+  feed source and a new alert check (`GET /api/leads/alerts`). An old page with a new backend still works.
+- New optional setting `AGENT_AI_LIST_CHUNKS` (default 20): with AI on, how many 120-line parts of one official list
+  or PDF the AI splits into companies. With AI off (the default on `kjs-prod`) nothing changes: the rules do it.
+- Leads that older agents gave up after a website outage are sent again when the new agent starts.
+- New source on the task form: **News and buy-request feeds**. Paste RSS / Atom links, for example a Google Alert set
+  to "Deliver to: RSS feed" for `"looking for" "instant coffee" supplier`.
+- Phones: the Leads page now registers a small file `/leads-sw.js` so pop-ups work on Android Chrome. Nothing to set up.
 
 ### Version 0.2.1 notes
 

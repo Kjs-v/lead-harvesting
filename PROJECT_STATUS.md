@@ -1,6 +1,6 @@
 # KJS Lead Agent: Project Status and Roadmap
 
-**Last updated:** 10 Dec 2026 (version 0.2.1: PR #2 https://github.com/Kjs-v/lead-harvesting/pull/2, waiting to be merged; PR #1 merged 9 Dec)
+**Last updated:** 17 Dec 2026 (version 0.3.0 on branch `leads-v0.3-contacts-sources`, not yet merged or deployed; PR #2 (0.2.1) merged)
 
 This file says what has been built, what is planned, and which paid tools could make the system better later. Update it whenever the project changes. The full technical design is in [LEAD_AGENT_ARCHITECTURE.md](LEAD_AGENT_ARCHITECTURE.md). How to run it is in [README.md](README.md). How to deploy it is in [deploy/DEPLOY.md](deploy/DEPLOY.md).
 
@@ -155,6 +155,35 @@ An agent that searches public websites around the world for **buyers of KJS Indi
 
 ---
 
+### 17 Dec 2026: version 0.3.0 (branch `leads-v0.3-contacts-sources`)
+**Better contacts (Priority 1 items 1–5 below):**
+- Each email gets a department: Purchasing (purchase@, procurement@, import@, einkauf@…), Management (md@, ceo@…),
+  Sales, General (info@…). Named people are read with their job title in several languages, without AI.
+- An email or phone is linked to a person only when it is printed in their own card on the page.
+- Contacts are sent purchasing first. A named MD/GM without their own email is still kept, so sales can ask for them.
+- Reads Leadership, Board, Directors, Impressum and purchasing-department pages too.
+- Leads page: department tags, filters "Has purchasing contact" and "Has MD/GM name", +5 score for a purchasing contact.
+- Item 6 (guessing personal emails) was **not** built: guessed emails bounce.
+
+**Official lists and PDFs:**
+- Split per company even when the PDF lost its blank lines. The list owner's contacts (embassy email, a phone printed
+  on every page) are left out.
+- With AI on, the AI says which lines belong to which company (line numbers and the name only). Its answer is checked;
+  contacts are always read by rules. With AI off (the server default) the improved rules do it.
+
+**New source: news and buy-request feeds** (RSS / Atom: Google Alerts, buy-lead sites, tender portals with a feed).
+Only items that mention a wanted product and ask to buy, or are tenders, become leads.
+
+**Fixes:** no lost leads in long website outages; one refused lead no longer blocks a batch; malformed website
+addresses no longer crash a company; pop-ups for buy requests from known companies and for approvals from Review;
+Windows batch pop-ups sound again; Android pop-ups (service worker); duplicate check ~5× faster (179 → 33 ms per lead
+at 20,000 companies); search ignores accents and Turkish İ/ı (K4); CSV date really UTC.
+
+**Still open:** the browser-fallback findings from the 0.2 review (it stays off on the server); trade-fair and
+tender readers for sites without feeds; UN Comtrade.
+
+**Tests:** 137 agent, 30 backend, 28 browser. All pass.
+
 ## 4. How the agent works today (short)
 
 - **Runs all the time.** Every 60 seconds it checks whether any search task is due.
@@ -288,6 +317,7 @@ Ordered roughly by value for KJS. **Prices are rough and change often. Check the
 | 1 Dec 2026 | First prototype (reference only, replaced) |
 | 3 Dec 2026 | Architecture written; version 0.1 built (agent, backend, frontend) |
 | 4–7 Dec 2026 | Reworked for the `kjs-prod` server; deployment guide, backups; code pushed to GitHub |
+| 17 Dec 2026 | Version 0.3.0: better contacts (departments, named people, purchasing first), official lists/PDFs split per company, news and buy-request feeds, fixes (outbox, alerts, Android, duplicate speed, search, CSV time, malformed port) |
 | 10 Dec 2026 | PR #2 opened for 0.2.1 |
 | 10 Dec 2026 | Version 0.2.1: junk filter, more search engines, rotating searches, "why" in Runs, version badge, Wikidata fix, contacts for map shops; map ban detection; stress-test commits brought onto the branch |
 | 10 Dec 2026 | Server checked: leads arriving but few (same searches, blocked engines, no cities, Wikidata 500); office PC banned by overpass-api.de |

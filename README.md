@@ -28,7 +28,17 @@ Finds buyers for KJS India on public websites worldwide and puts them in a **Lea
 | Website side | ✅ Duplicate merge (domain, email, phone, fuzzy name → review), scoring with reasons, 3 lists, review queue, block list, opt-out suppression, Unit 2 nurture date, pipeline status, notes, follow-ups, feedback, CSV export, reports, agent status |
 | Security | ✅ Agent API HMAC-signed with time window; SSRF guard (no private IPs, re-checked on every redirect); size and time limits; CSV formula escaping |
 
-**Not yet built (next phases, see architecture section 20):** news/Google Alerts RSS and tender sources (UNGM, TED), trade-fair-specific readers, UN Comtrade country suggestions, deep mailbox check (Reacher), AI-drafted first messages, weekly digest email, "similar companies" search.
+## New in version 0.3
+
+| Area | Status |
+|---|---|
+| Contacts | ✅ Department of each email (purchase@ → Purchasing, md@ → Management, sales@, info@), named people with job titles in several languages (MD, GM, Purchase Manager, Einkaufsleiter, Responsable Achats…), an email/phone linked to a person only when printed in their own card. Purchasing first. Name-only people kept ("MD: Jane Doe"). Reads Leadership/Board/Impressum pages |
+| Official lists and PDFs | ✅ Split per company even when the PDF lost its blank lines; the list owner's own contacts (embassy, chamber, page header/footer) left out. Optional AI says which lines are which company; contacts still read by rules |
+| New source | ✅ News and buy-request feeds (RSS / Atom): Google Alerts, buy-lead sites, tender portals with a feed. Only buy requests and tenders for the wanted products |
+| Leads page | ✅ Filters "Has purchasing contact", "Has MD/GM name"; department tags; search ignores accents and Turkish İ/ı |
+| Fixes | ✅ No lost leads in long website outages · one bad lead no longer blocks a batch · malformed addresses no longer crash a company · alerts for buy requests from known companies and for approvals from Review · Windows batch alerts sound again · Android alerts · duplicate check ~5× faster · CSV date really UTC |
+
+**Not yet built (next phases, see architecture section 20):** site-specific tender readers (UNGM, TED) and trade-fair-specific readers (feeds cover portals that publish RSS), UN Comtrade country suggestions, deep mailbox check (Reacher), AI-drafted first messages, weekly digest email, "similar companies" search.
 
 ## Try it on this PC
 

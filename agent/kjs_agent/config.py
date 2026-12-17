@@ -1,7 +1,7 @@
 import os
 from dataclasses import dataclass, field
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 
 
 def _env(name: str, default: str = "") -> str:
