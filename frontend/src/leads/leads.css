@@ -103,6 +103,12 @@
 .ld-filters .ld-toggle > input { margin: 0; width: 15px; height: 15px; min-height: 0; accent-color: var(--ld-acc); }
 .ld-filters .ld-toggle:hover { border-color: var(--ld-muted); }
 .ld-filters .ld-toggle.on { background: var(--ld-acc-soft); border-color: var(--ld-acc); color: var(--ld-acc); font-weight: 500; }
+.ld-range { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 10px; border: 1px solid var(--ld-line); border-radius: 8px; background: var(--ld-bg); }
+.ld-filters .ld-range input[type=date] { width: 150px; }
+.ld-filters .ld-range input[type=time] { width: 115px; }
+.ld-range-arrow { padding-bottom: 8px; color: var(--ld-muted); }
+.ld-range-text { flex-basis: 100%; margin: 0; font-size: 13px; color: var(--ld-muted); }
+.ld-range-text strong { color: var(--ld-ink); font-weight: 600; }
 .ld-check { display: flex !important; align-items: center; gap: 6px; }
 .ld-check > input { min-height: 0; accent-color: var(--ld-acc); }
 
@@ -244,6 +250,9 @@
   .ld-filters label { flex: 1 1 calc(50% - 6px); }
   .ld-filters input:not([type=checkbox]), .ld-filters input[type=search], .ld-filters select { width: 100%; }
   .ld-filters .ld-toggle { flex: 0 1 auto; }
+  .ld-range { flex-basis: 100%; }
+  .ld-range-arrow { display: none; }
+  .ld-filters .ld-range input[type=date], .ld-filters .ld-range input[type=time] { width: 100%; }
 
   /* Each lead becomes a card: score + company on top, the other fields as labelled lines. */
   .ld-table-wrap:has(.ld-leads) { max-height: none; background: none; border: 0; box-shadow: none; overflow: visible; }

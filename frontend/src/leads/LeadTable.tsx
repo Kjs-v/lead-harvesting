@@ -16,7 +16,15 @@ const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.ge
 const dayOf = (s: string, add = 0) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d + add); };
 const PRESETS: Record<string, [number, number]> = { today: [0, 0], yesterday: [-1, -1], "7d": [-6, 0], "30d": [-29, 0] };
 
-type Found = { preset: string; from: string; to: string };
+type Found = { preset: string; from: string; to: string; fromTime: string; toTime: string };
+
+/** "2026-12-17" + "09:30" -> that moment in the user's own time. */
+function at(day: string, time: string): Date {
+  const d = dayOf(day);
+  const [h, m] = time.split(":").map(Number);
+  d.setHours(h || 0, m || 0, 0, 0);
+  return d;
+}
 
 function foundRange(r: Found): { found_from?: string; found_to?: string } {
   let { from, to } = r;
@@ -27,10 +35,21 @@ function foundRange(r: Found): { found_from?: string; found_to?: string } {
   } else if (r.preset !== "custom") {
     return {};
   }
-  return {
-    found_from: from ? dayOf(from).toISOString() : undefined,
-    found_to: to ? dayOf(to, 1).toISOString() : undefined, // end of the "to" day
-  };
+  const custom = r.preset === "custom";
+  const start = from ? (custom && r.fromTime ? at(from, r.fromTime) : dayOf(from)) : undefined;
+  // The end is exclusive: "to 18:00" keeps leads found up to 18:00:59; no time = the whole "to" day.
+  const end = to ? (custom && r.toTime ? new Date(at(to, r.toTime).getTime() + 60_000) : dayOf(to, 1)) : undefined;
+  return { found_from: start?.toISOString(), found_to: end?.toISOString() };
+}
+
+/** "17 Dec 2026, 09:00 → 17 Dec 2026, 18:00" for the line under the filters. */
+function rangeText(r: Found): string {
+  const { found_from, found_to } = foundRange(r);
+  if (!found_from && !found_to) return "";
+  const show = (d: Date) => d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  const start = found_from ? show(new Date(found_from)) : "the start";
+  const end = found_to ? show(new Date(new Date(found_to).getTime() - 60_000)) : "now";
+  return `${start} → ${end}`;
 }
 
 export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
@@ -40,7 +59,7 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
   const [data, setData] = useState<{ total: number; items: Company[] } | null>(null);
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [found, setFound] = useState<Found>({ preset: "", from: "", to: "" });
+  const [found, setFound] = useState<Found>({ preset: "", from: "", to: "", fromTime: "", toTime: "" });
   // "Today" / "Last 7 days" are turned into dates inside load, at request time, so a tab left open past midnight moves on.
   const choice = { ...f, found, ...base, offset };
   const latest = useRef(0); // only the newest request may update the table
@@ -114,8 +133,13 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
           </select>
         </label>
         {found.preset === "custom" && <>
-          <label>From<input type="date" value={found.from} max={found.to || undefined} onChange={(e) => setFoundPart({ from: e.target.value })} /></label>
-          <label>To<input type="date" value={found.to} min={found.from || undefined} onChange={(e) => setFoundPart({ to: e.target.value })} /></label>
+          <div className="ld-range" role="group" aria-label="Found between">
+            <label>From<input type="date" value={found.from} max={found.to || undefined} onChange={(e) => setFoundPart({ from: e.target.value })} /></label>
+            <label>From time<input type="time" value={found.fromTime} onChange={(e) => setFoundPart({ fromTime: e.target.value })} /></label>
+            <span className="ld-range-arrow" aria-hidden="true">→</span>
+            <label>To<input type="date" value={found.to} min={found.from || undefined} onChange={(e) => setFoundPart({ to: e.target.value })} /></label>
+            <label>To time<input type="time" value={found.toTime} onChange={(e) => setFoundPart({ toTime: e.target.value })} /></label>
+          </div>
         </>}
         <label>Sort
           <select value={f.sort} onChange={(e) => set({ sort: e.target.value })}>
@@ -129,6 +153,7 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
             </label>
           ))}
         </div>
+        {rangeText(found) && <p className="ld-range-text">Showing and exporting leads found <strong>{rangeText(found)}</strong> (your time)</p>}
       </div>
       <ErrorBox error={error} />
       {data && data.total === 0 && <Empty>No leads here yet. Add or run a search task to start finding buyers.</Empty>}

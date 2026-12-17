@@ -85,6 +85,34 @@ test.describe("lead lists", () => {
     expect(download.suggestedFilename()).toMatch(/^kjs-leads-\d{4}-\d\d-\d\d\.csv$/);
     expect(readFileSync(await download.path(), "utf-8")).toContain("Lagos Foods Distribution Ltd");
   });
+
+  test("custom date + time range limits the list and the CSV download", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: /Prospects/ }).click();
+    // Today and the next whole minute, in the browser's own time zone (the leads were all found before it).
+    const { day, next, minutesLeft } = await page.evaluate(() => {
+      const d = new Date(Date.now() + 60_000);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      return { day, next: `${pad(d.getHours())}:${pad(d.getMinutes())}`, minutesLeft: 24 * 60 - (d.getHours() * 60 + d.getMinutes()) };
+    });
+    test.skip(minutesLeft < 3, "too close to midnight for a same-day time range");
+    await page.getByLabel("Date found").selectOption("custom");
+    await page.getByLabel("From", { exact: true }).fill(day);
+    await page.getByLabel("To", { exact: true }).fill(day);
+    await page.getByLabel("From time").fill("00:00");
+    await page.getByLabel("To time").fill("23:59");
+    await expect(page.locator(".ld-table tbody tr", { hasText: "Lagos Foods Distribution Ltd" })).toBeVisible();
+    await expect(page.locator(".ld-range-text")).toContainText("→");
+
+    await page.getByLabel("From time").fill(next); // from a minute from now: nothing found yet
+    await expect(page.getByText("No leads here yet")).toBeVisible();
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Export to Excel (CSV)" }).click(),
+    ]);
+    expect(readFileSync(await download.path(), "utf-8")).not.toContain("Lagos Foods Distribution Ltd");
+  });
 });
 
 test.describe("lead details", () => {
