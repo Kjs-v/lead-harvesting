@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, safeHref } from "./api";
 import type { CompanyDetail, Contact } from "./types";
 import { STATUSES } from "./types";
-import { BadgePill, CATEGORY_LABEL, DepartmentTag, ErrorBox, bestFirst, ScoreChip, errMsg, fmtDate, toLocalInput } from "./ui";
+import { BadgePill, CATEGORY_LABEL, DepartmentTag, ErrorBox, ReasonChip, ScoreChip, bestFirst, errMsg, fmtDate, toLocalInput } from "./ui";
 
 function waLink(c: Contact, company: string) {
   const digits = (c.phone_e164 || "").replace(/\D/g, "");
@@ -105,27 +105,29 @@ export function LeadDetail({ id, onClose, onChanged }: { id: number; onClose: ()
             {lead.contacts.length === 0 && <p className="ld-muted">No email or phone found yet. The agent will search again in 30 days.</p>}
             <ul className="ld-contacts">
               {bestFirst(lead.contacts).map((c) => (
-                <li key={c.id} className={c.dead_reason ? "ld-dead" : ""}>
+                <li key={c.id} className={`ld-contact${c.dead_reason ? " ld-dead" : ""}`}>
                   {(c.name || c.role || c.department) && (
-                    <div><strong>{c.name}</strong>{c.role ? ` · ${c.role}` : ""} <DepartmentTag department={c.department} /></div>
+                    <div className="ld-contact-who"><strong>{c.name}</strong>{c.role ? <span className="ld-muted"> · {c.role}</span> : null} <DepartmentTag department={c.department} /></div>
                   )}
                   {!c.email && !c.phone_e164 && <div className="ld-muted">No email or phone of their own: ask for them by name.</div>}
                   {c.email && (
-                    <div>
+                    <div className="ld-contact-line">
+                      <span className="ld-icon" aria-hidden="true">✉</span>
                       <a href={`mailto:${c.email}`}>{c.email}</a> <BadgePill badge={c.email_badge} />
                       {!c.dead_reason && c.email_badge !== "dead" && (
-                        <button className="ld-link" onClick={() => act(() => api.addActivity(lead.id, { type: "bounce", contact_id: c.id }))}>Email bounced</button>
+                        <button className="ld-mini" onClick={() => act(() => api.addActivity(lead.id, { type: "bounce", contact_id: c.id }))}>Email bounced</button>
                       )}
                     </div>
                   )}
                   {c.phone_e164 && (
-                    <div>
+                    <div className="ld-contact-line">
+                      <span className="ld-icon" aria-hidden="true">☎</span>
                       <a href={`tel:${c.phone_e164}`}>{c.phone_e164}</a> {c.phone_type && <span className="ld-muted">{c.phone_type}</span>} <BadgePill badge={c.phone_badge} />
                       {c.whatsapp && c.phone_badge !== "dead" && (
                         <a className="ld-wa" href={waLink(c, lead.name)} target="_blank" rel="noopener noreferrer">WhatsApp</a>
                       )}
                       {!c.dead_reason && c.phone_badge !== "dead" && (
-                        <button className="ld-link" onClick={() => act(() => api.addActivity(lead.id, { type: "wrong_number", contact_id: c.id }))}>Wrong number</button>
+                        <button className="ld-mini" onClick={() => act(() => api.addActivity(lead.id, { type: "wrong_number", contact_id: c.id }))}>Wrong number</button>
                       )}
                     </div>
                   )}
@@ -133,7 +135,7 @@ export function LeadDetail({ id, onClose, onChanged }: { id: number; onClose: ()
                 </li>
               ))}
             </ul>
-            <div className="ld-row">
+            <div className="ld-row ld-links">
               {safeHref(lead.contact_form_url) && <a href={safeHref(lead.contact_form_url)} target="_blank" rel="noopener noreferrer">Contact form</a>}
               {Object.entries(lead.social_links).map(([k, v]) => safeHref(v) && (
                 <a key={k} href={safeHref(v)} target="_blank" rel="noopener noreferrer">{k}</a>
@@ -141,7 +143,7 @@ export function LeadDetail({ id, onClose, onChanged }: { id: number; onClose: ()
             </div>
 
             <h3>Why this score</h3>
-            <ul className="ld-reasons">{lead.score_reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+            <ul className="ld-reasons">{lead.score_reasons.map((r) => <ReasonChip key={r} reason={r} />)}</ul>
             <p className="ld-muted">Products: {lead.products.join(", ") || "—"} · Units: {lead.units.join(", ") || "—"}{lead.nurture_until ? ` · Nurture until ${lead.nurture_until}` : ""}</p>
             {lead.description && <p>{lead.description}</p>}
 

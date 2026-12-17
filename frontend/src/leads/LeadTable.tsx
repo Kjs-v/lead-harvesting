@@ -2,9 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, downloadCsv, type LeadFilters } from "./api";
 import type { Company } from "./types";
 import { STATUSES } from "./types";
-import { BadgePill, DepartmentTag, Empty, ErrorBox, ScoreChip, bestFirst, errMsg, fmtDate } from "./ui";
+import { BadgePill, DepartmentTag, Empty, ErrorBox, ScoreChip, StatusPill, bestFirst, errMsg, fmtDay, fmtMonth, fmtTime } from "./ui";
 
 const PAGE = 50;
+const TOGGLES = [
+  ["verified_only", "Verified / likely contact"], ["has_purchasing", "Has purchasing contact"],
+  ["has_management", "Has MD/GM name"], ["follow_up_due", "Follow-up due"],
+] as const;
 
 // Dates are the user's own calendar days; the server gets the exact start and end instants.
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -113,22 +117,25 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
           <label>From<input type="date" value={found.from} max={found.to || undefined} onChange={(e) => setFoundPart({ from: e.target.value })} /></label>
           <label>To<input type="date" value={found.to} min={found.from || undefined} onChange={(e) => setFoundPart({ to: e.target.value })} /></label>
         </>}
-        <label className="ld-check"><input type="checkbox" onChange={(e) => set({ verified_only: e.target.checked })} /> Verified / likely contact</label>
-        <label className="ld-check"><input type="checkbox" onChange={(e) => set({ has_purchasing: e.target.checked })} /> Has purchasing contact</label>
-        <label className="ld-check"><input type="checkbox" onChange={(e) => set({ has_management: e.target.checked })} /> Has MD/GM name</label>
-        <label className="ld-check"><input type="checkbox" onChange={(e) => set({ follow_up_due: e.target.checked })} /> Follow-up due</label>
         <label>Sort
           <select value={f.sort} onChange={(e) => set({ sort: e.target.value })}>
             <option value="score">Best score</option><option value="newest">Newest</option><option value="follow_up">Follow-up date</option>
           </select>
         </label>
+        <div className="ld-toggles" role="group" aria-label="Only show leads that">
+          {TOGGLES.map(([key, label]) => (
+            <label key={key} className={`ld-toggle${f[key] ? " on" : ""}`}>
+              <input type="checkbox" checked={!!f[key]} onChange={(e) => set({ [key]: e.target.checked })} /> {label}
+            </label>
+          ))}
+        </div>
       </div>
       <ErrorBox error={error} />
       {data && data.total === 0 && <Empty>No leads here yet. Add or run a search task to start finding buyers.</Empty>}
       {data && data.total > 0 && (
         <>
           <div className="ld-table-wrap">
-            <table className="ld-table">
+            <table className="ld-table ld-leads">
               <thead>
                 <tr><th>Score</th><th>Company</th><th>Country</th><th>Type</th><th>Products</th><th>Contact</th><th>Status</th><th>Date found</th></tr>
               </thead>
@@ -140,22 +147,25 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
                   const phone = live.find((x) => x.phone_e164);
                   return (
                     <tr key={c.id} onClick={() => onOpen(c.id)} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && onOpen(c.id)}>
-                      <td><ScoreChip score={c.score} /></td>
-                      <td>
+                      <td className="ld-cell-score"><ScoreChip score={c.score} /></td>
+                      <td className="ld-cell-company">
                         <strong>{c.name}</strong>
                         <div className="ld-muted">{c.domain || c.city || ""}{c.possible_duplicate_of ? " · possible duplicate" : ""}</div>
                       </td>
-                      <td>{c.country || "—"}</td>
-                      <td>{c.buyer_type || "—"}</td>
-                      <td>{c.products.slice(0, 3).join(", ") || "—"}{c.units.length ? <div className="ld-muted">{c.units.join(", ")}</div> : null}</td>
-                      <td>
+                      <td data-label="Country">{c.country || "—"}</td>
+                      <td data-label="Type">{c.buyer_type?.replace("_", " ") || "—"}</td>
+                      <td data-label="Products">{c.products.slice(0, 3).join(", ") || "—"}{c.units.length ? <div className="ld-muted">{c.units.join(", ")}</div> : null}</td>
+                      <td data-label="Contact" className="ld-cell-contact">
                         {email && <div>{email.email} <BadgePill badge={email.email_badge} /> <DepartmentTag department={email.department} /></div>}
                         {phone && <div>{phone.phone_e164} <BadgePill badge={phone.phone_badge} />{phone.whatsapp ? " · WhatsApp" : ""}</div>}
                         {!email && !phone && <span className="ld-muted">No contact yet</span>}
                         {boss && <div className="ld-muted">{boss.name}{boss.role ? ` · ${boss.role}` : ""}</div>}
                       </td>
-                      <td>{c.status}{c.nurture_until ? <div className="ld-muted">Nurture until {c.nurture_until}</div> : null}</td>
-                      <td className="ld-nowrap">{fmtDate(c.created_at)}</td>
+                      <td data-label="Status">
+                        <StatusPill status={c.status} />
+                        {c.nurture_until ? <div className="ld-muted ld-nowrap" title={`Nurture until ${c.nurture_until}`}>Nurture → {fmtMonth(c.nurture_until)}</div> : null}
+                      </td>
+                      <td data-label="Found" className="ld-nowrap">{fmtDay(c.created_at)}<div className="ld-muted">{fmtTime(c.created_at)}</div></td>
                     </tr>
                   );
                 })}

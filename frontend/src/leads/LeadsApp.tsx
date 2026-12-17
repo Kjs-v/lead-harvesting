@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { HOT_SCORE, useHotLeadAlerts } from "./alerts";
-import { api } from "./api";
+import { api, type LeadFilters } from "./api";
 import { BlockList } from "./BlockList";
 import { LeadDetail } from "./LeadDetail";
 import { LeadTable } from "./LeadTable";
@@ -19,6 +19,27 @@ const TABS = [
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
+// How many leads each list holds, shown on its tab.
+const COUNTED: Partial<Record<TabId, LeadFilters>> = {
+  active: { category: "active_demand" }, prospects: { category: "prospect" }, needs: { category: "needs_contact" },
+  review: { in_review: true },
+};
+
+function useTabCounts(refresh: number) {
+  const [counts, setCounts] = useState<Partial<Record<TabId, number>>>({});
+  useEffect(() => {
+    let current = true;
+    const load = () => Promise.all(Object.entries(COUNTED).map(async ([id, f]) =>
+      [id, (await api.leads({ ...f, limit: 1 })).total] as const))
+      .then((pairs) => current && setCounts(Object.fromEntries(pairs)))
+      .catch(() => { /* counts are a nicety: leave the old ones */ });
+    load();
+    const t = setInterval(() => { if (!document.hidden) load(); }, 60_000);
+    return () => { current = false; clearInterval(t); };
+  }, [refresh]);
+  return counts;
+}
+
 /** The whole Leads section. Mount it on an admin route of the main site, e.g. /admin/leads. */
 export function LeadsApp() {
   const [tab, setTab] = useState<TabId>(() => {
@@ -32,6 +53,7 @@ export function LeadsApp() {
   const bump = useCallback(() => setRefresh((x) => x + 1), []);
   const close = useCallback(() => setOpenId(null), []);
   const alerts = useHotLeadAlerts(setOpenId);
+  const counts = useTabCounts(refresh);
 
   useEffect(() => {
     try { sessionStorage.setItem("leads_tab", tab); } catch { /* storage may be blocked */ }
@@ -46,7 +68,7 @@ export function LeadsApp() {
   return (
     <div className="ld-app">
       <header className="ld-top">
-        <h1>Leads</h1>
+        <h1><span className="ld-logo" aria-hidden="true">K</span>Leads</h1>
         <span className={`ld-agent ${agent?.online ? "on" : "off"}`} title={agent?.last_heartbeat ? `Last seen ${new Date(agent.last_heartbeat).toLocaleString()}` : "Never seen"}>
           Agent {agent?.online ? "online" : "offline"}{agent?.version ? ` · v${agent.version}` : ""}
         </span>
@@ -58,7 +80,10 @@ export function LeadsApp() {
       </header>
       <nav className="ld-tabs" role="tablist">
         {TABS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "active" : ""} onClick={() => setTab(t.id)}>{t.label}</button>
+          <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "active" : ""} onClick={() => setTab(t.id)}>
+            {t.label}
+            {counts[t.id] !== undefined && <span className="ld-count" aria-label={`${counts[t.id]} leads`}>{counts[t.id]}</span>}
+          </button>
         ))}
       </nav>
       <main>
