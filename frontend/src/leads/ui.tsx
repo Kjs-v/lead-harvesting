@@ -37,9 +37,15 @@ export function ScoreChip({ score }: { score: number }) {
   return <span className={`ld-score ld-score-${tone}`} title={`Score ${score} of 100`}>{score}</span>;
 }
 
+/** Plain words for each sales status (the stored value stays the same). */
+export const STATUS_LABEL: Record<string, string> = {
+  new: "New", contacted: "Contacted", sample: "Sample sent", negotiation: "Talking price",
+  won: "Won – customer", lost: "Lost", opted_out: "Asked not to be contacted",
+};
+
 /** Where a lead is in the sales pipeline, as a coloured pill. */
 export function StatusPill({ status }: { status: string }) {
-  return <span className={`ld-status ld-status-${status}`}>{status.replace("_", " ")}</span>;
+  return <span className={`ld-status ld-status-${status}`}>{STATUS_LABEL[status] ?? status}</span>;
 }
 
 /** One score reason ("+10 buyer type: importer", "-30 marked bad by sales", "review: ...") as a tinted chip. */

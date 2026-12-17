@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, safeHref } from "./api";
 import type { CompanyDetail, Contact } from "./types";
 import { STATUSES } from "./types";
-import { BadgePill, CATEGORY_LABEL, DepartmentTag, ErrorBox, ReasonChip, ScoreChip, bestFirst, errMsg, fmtDate, toLocalInput } from "./ui";
+import { BadgePill, CATEGORY_LABEL, DepartmentTag, ErrorBox, ReasonChip, ScoreChip, bestFirst, errMsg, fmtDate, toLocalInput, STATUS_LABEL } from "./ui";
 
 function waLink(c: Contact, company: string) {
   const digits = (c.phone_e164 || "").replace(/\D/g, "");
@@ -83,7 +83,7 @@ export function LeadDetail({ id, onClose, onChanged }: { id: number; onClose: ()
             <div className="ld-grid2">
               <label>Status
                 <select value={lead.status} onChange={(e) => act(() => api.updateLead(lead.id, { status: e.target.value as CompanyDetail["status"] }))}>
-                  {STATUSES.map((s) => <option key={s}>{s}</option>)}
+                  {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
                 </select>
               </label>
               <label>Follow-up

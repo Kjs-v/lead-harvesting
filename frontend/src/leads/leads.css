@@ -75,6 +75,7 @@
 }
 .ld-app .ld-tabs button:hover:not(:disabled) { background: none; color: var(--ld-ink); border-color: transparent; border-bottom-color: var(--ld-line-strong); }
 .ld-app .ld-tabs button.active { border-bottom-color: var(--ld-acc); color: var(--ld-acc); font-weight: 600; }
+.ld-tab-sep { flex: none; width: 1px; margin: 10px 8px; background: var(--ld-line-strong); }
 .ld-count {
   min-width: 22px; padding: 1px 7px; border-radius: 99px; font-size: 11px; font-weight: 600; text-align: center;
   background: var(--ld-bg); color: var(--ld-muted); border: 1px solid var(--ld-line); font-variant-numeric: tabular-nums;
@@ -111,6 +112,24 @@
 .ld-range-text strong { color: var(--ld-ink); font-weight: 600; }
 .ld-check { display: flex !important; align-items: center; gap: 6px; }
 .ld-check > input { min-height: 0; accent-color: var(--ld-acc); }
+
+.ld-filter-actions { display: flex; gap: 8px; align-items: flex-end; }
+.ld-app .ld-more { border-style: dashed; }
+.ld-app .ld-more.open { border-style: solid; background: var(--ld-acc-soft); border-color: var(--ld-acc); color: var(--ld-acc); }
+.ld-app .ld-clear { border: 0; background: none; color: var(--ld-bad); text-decoration: underline; text-underline-offset: 2px; }
+.ld-more-panel { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: flex-end; padding-top: 12px; border-top: 1px dashed var(--ld-line); }
+.ld-more-panel .ld-toggles { border-top: 0; padding-top: 0; }
+
+/* ---------- "How it works" guide ---------- */
+.ld-help {
+  position: relative; margin-bottom: 16px; padding: 14px 16px 12px; border-radius: var(--ld-radius);
+  background: var(--ld-info-soft); border: 1px solid var(--ld-line); color: var(--ld-ink);
+}
+.ld-help ol { margin: 0 0 6px; padding-left: 20px; display: grid; gap: 4px; padding-right: 80px; }
+.ld-help .ld-muted { font-size: 13px; }
+.ld-app .ld-help-close { position: absolute; top: 12px; right: 12px; }
+.ld-app .ld-help-open { float: right; border: 0; background: none; color: var(--ld-muted); font-size: 13px; min-height: 0; padding: 0; margin-top: -10px; }
+.ld-app .ld-help-open:hover:not(:disabled) { background: none; color: var(--ld-acc); }
 
 /* ---------- Tables ---------- */
 .ld-table-wrap { overflow: auto; max-height: calc(100vh - 160px); background: var(--ld-card); border: 1px solid var(--ld-line); border-radius: var(--ld-radius); box-shadow: var(--ld-shadow); }
@@ -251,6 +270,10 @@
   .ld-filters input:not([type=checkbox]), .ld-filters input[type=search], .ld-filters select { width: 100%; }
   .ld-filters .ld-toggle { flex: 0 1 auto; }
   .ld-range { flex-basis: 100%; }
+  .ld-filter-actions { flex-basis: 100%; }
+  .ld-more-panel label { flex: 1 1 calc(50% - 6px); }
+  .ld-help ol { padding-right: 0; }
+  .ld-app .ld-help-close { position: static; margin-top: 8px; }
   .ld-range-arrow { display: none; }
   .ld-filters .ld-range input[type=date], .ld-filters .ld-range input[type=time] { width: 100%; }
 

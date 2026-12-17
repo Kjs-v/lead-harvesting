@@ -86,6 +86,24 @@ test.describe("lead lists", () => {
     expect(readFileSync(await download.path(), "utf-8")).toContain("Lagos Foods Distribution Ltd");
   });
 
+  test("simple filters: extra ones under More filters, Clear all resets everything", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: /Prospects/ }).click();
+    const lagos = page.locator(".ld-table tbody tr", { hasText: "Lagos Foods Distribution Ltd" });
+    await expect(lagos).toBeVisible();
+    await expect(page.getByLabel("Score at least")).toBeHidden();       // hidden until asked for
+    await page.getByRole("button", { name: /More filters/ }).click();
+    await page.getByLabel("Score at least").fill("100");
+    await expect(page.getByText("No leads here yet")).toBeVisible();
+    await page.getByRole("button", { name: /Fewer filters/ }).click();
+    await expect(page.getByRole("button", { name: "More filters (1) ▾" })).toBeVisible(); // a hidden filter is still shown as in use
+    await page.getByLabel("Search").fill("Lagos");
+    await page.getByRole("button", { name: "Clear all" }).click();
+    await expect(page.getByLabel("Search")).toHaveValue("");
+    await expect(page.getByRole("button", { name: "More filters ▾" })).toBeVisible();
+    await expect(lagos).toBeVisible();
+  });
+
   test("custom date + time range limits the list and the CSV download", async ({ page }) => {
     await login(page);
     await page.getByRole("tab", { name: /Prospects/ }).click();
