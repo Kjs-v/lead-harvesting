@@ -18,7 +18,7 @@ function ListInput({ value, onChange, multiline, ...rest }: {
 
 const EMPTY: Task = {
   name: "", products: [], units: [], locations: [], countries: [], buyer_types: [], languages: ["en"], keywords: [],
-  exclude_keywords: [], sources: ["osm", "wikidata"], directory_urls: [], schedule_minutes: 1440, keep_rule: "all",
+  exclude_keywords: [], sources: ["osm", "wikidata"], directory_urls: [], feed_urls: [], schedule_minutes: 1440, keep_rule: "all",
   keep_min_score: 70, min_score: 40, max_companies_per_run: 30, enabled: true,
 };
 
@@ -66,6 +66,12 @@ function TaskForm({ initial, onSaved, onCancel }: { initial: Task; onSaved: () =
       {t.sources.includes("directory_pages") && (
         <label>Directory page URLs (one per line)
           <ListInput multiline rows={3} value={t.directory_urls} onChange={(v) => set({ directory_urls: v })} placeholder="https://… list of importers (HTML or PDF)" />
+        </label>
+      )}
+      {t.sources.includes("news_feeds") && (
+        <label>Feed links, RSS or Atom (one per line)
+          <ListInput multiline rows={3} value={t.feed_urls} onChange={(v) => set({ feed_urls: v })} placeholder="https://www.google.com/alerts/feeds/… (Google Alerts: choose Deliver to RSS feed)" />
+          <span className="ld-muted">Only items that mention the products above and ask to buy, or are tenders, become leads.</span>
         </label>
       )}
       <label>Must mention (optional keywords)<ListInput value={t.keywords} onChange={(v) => set({ keywords: v })} /></label>

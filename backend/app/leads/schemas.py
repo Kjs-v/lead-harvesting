@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
 Str100 = Annotated[str, Field(max_length=100)]
 Str300 = Annotated[str, Field(max_length=300)]
-SourceName = Literal["osm", "wikidata", "web_search", "directory_pages"]
+SourceName = Literal["osm", "wikidata", "web_search", "directory_pages", "news_feeds"]
 BuyerType = Literal["importer", "distributor", "wholesaler", "retail_chain", "retailer", "brand", "manufacturer", "horeca", "other"]
 Badge = Literal["verified", "likely", "unconfirmed", "guessed", "dead"]
 Status = Literal["new", "contacted", "sample", "negotiation", "won", "lost", "opted_out"]
@@ -27,6 +27,7 @@ class TaskIn(BaseModel):
     exclude_keywords: list[Str100] = Field(default_factory=list, max_length=50)
     sources: list[SourceName] = Field(min_length=1)
     directory_urls: list[HttpUrl] = Field(default_factory=list, max_length=50)
+    feed_urls: list[HttpUrl] = Field(default_factory=list, max_length=50)
     schedule_minutes: int = Field(1440, ge=60, le=43200)
     keep_rule: Literal["all", "contact_only", "min_score"] = "all"
     keep_min_score: int = Field(70, ge=0, le=100)
@@ -39,6 +40,7 @@ class TaskOut(TaskIn):
     model_config = ConfigDict(from_attributes=True)
     id: int
     directory_urls: list[str]
+    feed_urls: list[str]
     next_run_at: datetime
     last_run_at: datetime | None
     created_by: str | None
@@ -153,6 +155,7 @@ class AgentTask(BaseModel):
     exclude_keywords: list[str]
     sources: list[str]
     directory_urls: list[str]
+    feed_urls: list[str]
     max_companies_per_run: int
 
 

@@ -250,6 +250,7 @@ def list_tasks(db: Session = Depends(get_db), user: StaffUser = Depends(require_
 def create_task(body: TaskIn, db: Session = Depends(get_db), user: StaffUser = Depends(require_manager)):
     data = body.model_dump()
     data["directory_urls"] = [str(u) for u in body.directory_urls]
+    data["feed_urls"] = [str(u) for u in body.feed_urls]
     t = SearchTask(**data, created_by=user.id, next_run_at=datetime.now(timezone.utc))
     db.add(t)
     db.commit()
@@ -268,6 +269,7 @@ def update_task(task_id: int, body: TaskIn, db: Session = Depends(get_db), user:
     t = _task(db, task_id)
     data = body.model_dump()
     data["directory_urls"] = [str(u) for u in body.directory_urls]
+    data["feed_urls"] = [str(u) for u in body.feed_urls]
     for k, v in data.items():
         setattr(t, k, v)
     db.commit()

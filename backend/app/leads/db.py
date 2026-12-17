@@ -33,7 +33,8 @@ def make_engine(url: str):
 
 # Columns added after the first release. create_all() makes new tables but never changes existing ones, so these
 # are added at start-up when missing. Safe to run any number of times; existing data is not touched.
-NEW_COLUMNS = [("leads_task_runs", "details", "JSON"), ("leads_contacts", "department", "VARCHAR(20)")]
+NEW_COLUMNS = [("leads_task_runs", "details", "JSON"), ("leads_contacts", "department", "VARCHAR(20)"),
+               ("leads_search_tasks", "feed_urls", "JSON DEFAULT '[]'")]  # old tasks get an empty list, not NULL
 
 
 def upgrade_schema(engine) -> list[str]:

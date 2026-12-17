@@ -8,6 +8,7 @@ export const SOURCES = [
   { id: "wikidata", label: "Wikidata (companies by country)" },
   { id: "web_search", label: "Web search (SearXNG)" },
   { id: "directory_pages", label: "Directory pages (embassy lists, fair exhibitors…)" },
+  { id: "news_feeds", label: "News and buy-request feeds (Google Alerts, tenders…)" },
 ] as const;
 
 export type Department = "purchasing" | "management" | "sales" | "general";
@@ -93,6 +94,7 @@ export interface Task {
   exclude_keywords: string[];
   sources: string[];
   directory_urls: string[];
+  feed_urls: string[];
   schedule_minutes: number;
   keep_rule: "all" | "contact_only" | "min_score";
   keep_min_score: number;

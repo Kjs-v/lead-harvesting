@@ -1,4 +1,4 @@
-"""Version 0.3: contact departments, name-only people, purchasing / management filters."""
+"""Version 0.3: contact departments, name-only people, purchasing / management filters, feed links on tasks."""
 from conftest import agent_call, lead
 
 
@@ -67,3 +67,35 @@ def test_purchasing_and_management_filters(client):
     assert names(has_management="true") == {"Boss Co"}
     csv = client.get("/api/leads/export.csv").text
     assert "procurement@buyer.example [purchasing]" in csv and "Jane Doe (CEO)" in csv
+
+
+def test_task_with_feeds_reaches_the_agent(client):
+    from conftest import TASK
+    body = dict(TASK, sources=["news_feeds"], feed_urls=["https://www.google.com/alerts/feeds/1/2"])
+    r = client.post("/api/leads/tasks", json=body)
+    assert r.status_code == 201 and r.json()["feed_urls"] == ["https://www.google.com/alerts/feeds/1/2"]
+    (task,) = agent_call(client, "POST", "/internal/agent/claim-tasks").json()["tasks"]
+    assert task["sources"] == ["news_feeds"] and task["feed_urls"] == ["https://www.google.com/alerts/feeds/1/2"]
+    assert client.post("/api/leads/tasks", json=dict(body, feed_urls=["not a link"])).status_code == 422
+    # A tender from a feed is an active-demand lead
+    agent_call(client, "POST", "/internal/agent/leads", {"leads": [
+        lead("news_feeds:1", source="news_feeds", kind="tender", name="Tender: instant coffee sachets", website=None,
+             contacts=[], requirement="Supply of instant coffee sachets, closing 30 Jan 2027")]})
+    (c,) = client.get("/api/leads", params={"category": "active_demand"}).json()["items"]
+    assert "+35 tender" in c["score_reasons"]
+
+
+def test_old_database_gets_new_columns_with_safe_values():
+    from sqlalchemy import create_engine, inspect, text
+    from sqlalchemy.pool import StaticPool
+
+    from app.leads.db import upgrade_schema
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    with engine.begin() as c:  # tables as made by 0.2.1
+        c.execute(text("CREATE TABLE leads_search_tasks (id INTEGER PRIMARY KEY, name VARCHAR(200))"))
+        c.execute(text("INSERT INTO leads_search_tasks VALUES (1, 'old task')"))
+        c.execute(text("CREATE TABLE leads_contacts (id INTEGER PRIMARY KEY, email VARCHAR(254))"))
+    assert set(upgrade_schema(engine)) == {"leads_search_tasks.feed_urls", "leads_contacts.department"}
+    with engine.begin() as c:
+        assert c.execute(text("SELECT feed_urls FROM leads_search_tasks")).scalar() == "[]"
+    assert upgrade_schema(engine) == []

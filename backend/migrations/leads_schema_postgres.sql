@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS leads_search_tasks (
 	exclude_keywords JSON NOT NULL, 
 	sources JSON NOT NULL, 
 	directory_urls JSON NOT NULL, 
+	feed_urls JSON DEFAULT '[]', 
 	schedule_minutes INTEGER NOT NULL, 
 	keep_rule VARCHAR(20) NOT NULL, 
 	keep_min_score INTEGER NOT NULL, 

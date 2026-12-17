@@ -27,8 +27,9 @@ class SearchTask(Base):
     languages: Mapped[list] = mapped_column(JSON, default=list)       # ["en", "fr"]
     keywords: Mapped[list] = mapped_column(JSON, default=list)
     exclude_keywords: Mapped[list] = mapped_column(JSON, default=list)
-    sources: Mapped[list] = mapped_column(JSON, default=list)         # osm, wikidata, web_search, directory_pages
+    sources: Mapped[list] = mapped_column(JSON, default=list)         # osm, wikidata, web_search, directory_pages, news_feeds
     directory_urls: Mapped[list] = mapped_column(JSON, default=list)  # embassy importer lists, fair exhibitor pages...
+    feed_urls: Mapped[list] = mapped_column(JSON, default=list)       # RSS / Atom: Google Alerts, buy leads, tenders
     schedule_minutes: Mapped[int] = mapped_column(Integer, default=1440)
     keep_rule: Mapped[str] = mapped_column(String(20), default="all")  # all | contact_only | min_score
     keep_min_score: Mapped[int] = mapped_column(Integer, default=70)
