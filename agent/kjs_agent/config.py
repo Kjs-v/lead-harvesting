@@ -30,6 +30,8 @@ class AgentConfig:
     # Headless browser fallback for JavaScript websites (needs Playwright + Chromium). Off by default: uses ~300-500 MB.
     browser: bool = field(default_factory=lambda: _env("AGENT_BROWSER", "0").lower() in ("1", "true", "on", "yes"))
     browser_pages: int = field(default_factory=lambda: int(_env("AGENT_BROWSER_PAGES", "2")))
+    # With AI on: how many 120-line parts of one official list / PDF the AI splits into companies (rules do the rest).
+    ai_list_chunks: int = field(default_factory=lambda: int(_env("AGENT_AI_LIST_CHUNKS", "20")))
     max_page_bytes: int = 5_000_000
     max_pdf_bytes: int = 10_000_000
     timeout_seconds: float = 25.0
