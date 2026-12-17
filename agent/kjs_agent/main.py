@@ -12,6 +12,8 @@ import time
 from collections import Counter
 from dataclasses import asdict
 
+import httpx
+
 from .browser import Renderer
 from .client import WebsiteClient
 from .config import VERSION, AgentConfig
@@ -43,19 +45,39 @@ class Context:
         await self.ai.client.aclose()
 
 
+# The website answered "this request is wrong": sending the same lead again will fail the same way.
+REFUSED = {400, 413, 422}
+
+
+def _refused(e: Exception) -> bool:
+    return isinstance(e, httpx.HTTPStatusError) and e.response.status_code in REFUSED
+
+
 async def flush_outbox(ctx: Context, site: WebsiteClient) -> tuple[dict[str, str], bool]:
-    """Send everything waiting in the outbox. Returns (results per lead, whether the website could be reached)."""
+    """Send everything waiting in the outbox. Returns (results per lead, whether the website could be reached).
+    Website down or busy: every lead stays in the outbox, however long it takes. Website refuses a batch: the leads
+    are sent one by one, so one bad lead can't hold back the others, and only the refused one is set aside."""
     results: dict[str, str] = {}
     while batch := ctx.store.outbox_take(50):
-        ids = [i for i, _ in batch]
         try:
-            res = await site.send_leads([p for _, p in batch])
+            results.update(await site.send_leads([p for _, p in batch]))
+            ctx.store.outbox_done([i for i, _ in batch])
+            continue
         except Exception as e:
-            ctx.store.outbox_failed(ids)
-            log.warning("Could not send leads to the website (%s); will retry", type(e).__name__)
-            return results, False
-        ctx.store.outbox_done(ids)
-        results.update(res)
+            if not _refused(e):
+                log.warning("Could not send leads to the website (%s); will retry", type(e).__name__)
+                return results, False
+        for i, payload in batch:
+            try:
+                results.update(await site.send_leads([payload]))
+                ctx.store.outbox_done([i])
+            except Exception as e:
+                if not _refused(e):
+                    log.warning("Could not send leads to the website (%s); will retry", type(e).__name__)
+                    return results, False
+                ctx.store.outbox_set_aside([i])
+                results[payload.get("external_key", "")] = f"error: refused ({e.response.status_code})"
+                log.warning("The website refused lead %s (%s); set aside", payload.get("name"), e.response.status_code)
     return results, True
 
 
@@ -115,7 +137,7 @@ async def serve(cfg: AgentConfig) -> None:
              "on" if cfg.searxng_url else "off", "on" if cfg.ollama_url else "off (rules only)", "on" if cfg.browser else "off")
     while True:
         try:
-            await site.heartbeat(VERSION, {"outbox": ctx.store.outbox_size(), "fetch": ctx.fetcher.stats,
+            await site.heartbeat(VERSION, {"outbox": ctx.store.outbox_size(), "outbox_refused": ctx.store.outbox_refused(), "fetch": ctx.fetcher.stats,
                                            "web_search": bool(cfg.searxng_url), "ai": bool(cfg.ollama_url),
                                            "browser": bool(ctx.renderer and not ctx.renderer.disabled_reason)})
             await flush_outbox(ctx, site)

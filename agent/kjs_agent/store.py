@@ -4,6 +4,8 @@ import json
 import sqlite3
 import time
 
+SET_ASIDE = 1000  # outbox.attempts of a lead the website refused (kept for checking, never sent again)
+
 
 class Store:
     def __init__(self, path: str):
@@ -16,6 +18,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS rotation(task_id INTEGER PRIMARY KEY, pos INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS site_lookup(key TEXT PRIMARY KEY, website TEXT NOT NULL, at REAL NOT NULL);
         """)
+        # Before 0.3 a lead was given up after 20 failed sends, so a website outage of ~20 minutes lost leads.
+        # Send those again: a failed send is no longer counted; only a lead the website refuses is set aside.
+        self.db.execute("UPDATE outbox SET attempts = 0 WHERE attempts BETWEEN 1 AND ?", (SET_ASIDE - 1,))
 
     def rotation_get(self, task_id: int) -> int:
         row = self.db.execute("SELECT pos FROM rotation WHERE task_id=?", (task_id,)).fetchone()
@@ -43,14 +48,19 @@ class Store:
         self.db.executemany("INSERT INTO outbox(payload, created) VALUES(?,?)", [(json.dumps(l), time.time()) for l in leads])
 
     def outbox_take(self, n: int = 50) -> list[tuple[int, dict]]:
-        rows = self.db.execute("SELECT id, payload FROM outbox WHERE attempts < 20 ORDER BY id LIMIT ?", (n,)).fetchall()
+        rows = self.db.execute("SELECT id, payload FROM outbox WHERE attempts < ? ORDER BY id LIMIT ?", (SET_ASIDE, n)).fetchall()
         return [(i, json.loads(p)) for i, p in rows]
 
     def outbox_done(self, ids: list[int]) -> None:
         self.db.executemany("DELETE FROM outbox WHERE id=?", [(i,) for i in ids])
 
-    def outbox_failed(self, ids: list[int]) -> None:
-        self.db.executemany("UPDATE outbox SET attempts = attempts + 1 WHERE id=?", [(i,) for i in ids])
+    def outbox_set_aside(self, ids: list[int]) -> None:
+        """The website refused these leads (invalid data): sending them again would fail the same way."""
+        self.db.executemany("UPDATE outbox SET attempts = ? WHERE id=?", [(SET_ASIDE, i) for i in ids])
 
     def outbox_size(self) -> int:
-        return self.db.execute("SELECT count(*) FROM outbox").fetchone()[0]
+        """Leads waiting to be sent."""
+        return self.db.execute("SELECT count(*) FROM outbox WHERE attempts < ?", (SET_ASIDE,)).fetchone()[0]
+
+    def outbox_refused(self) -> int:
+        return self.db.execute("SELECT count(*) FROM outbox WHERE attempts >= ?", (SET_ASIDE,)).fetchone()[0]

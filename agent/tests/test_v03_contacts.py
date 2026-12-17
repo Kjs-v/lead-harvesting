@@ -82,9 +82,10 @@ def test_two_emails_near_a_person_link_only_their_own():
 def test_best_first_puts_purchasing_and_named_people_first():
     contacts = [{"email": "info@a.com", "department": "general"}, {"email": "md@a.com", "department": "management"},
                 {"phone": "+1"}, {"email": "buy@a.com", "department": "purchasing"},
-                {"name": "Ann Lee", "email": "ann@a.com", "department": "purchasing"}]
+                {"name": "Ann Lee", "email": "ann@a.com", "department": "purchasing"},
+                {"email": "info@guess.com", "email_badge": "guessed", "department": "general"}]
     assert [c.get("email") or c.get("phone") for c in best_first(contacts)] == [
-        "ann@a.com", "buy@a.com", "md@a.com", "info@a.com", "+1"]
+        "ann@a.com", "buy@a.com", "md@a.com", "info@a.com", "+1", "info@guess.com"]
 
 
 def test_leadership_and_impressum_pages_are_read():

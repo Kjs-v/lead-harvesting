@@ -181,5 +181,7 @@ def find_people(text: str, region: str | None = None, limit: int = 10) -> list[P
 
 
 def best_first(contacts: list[dict]) -> list[dict]:
-    """Purchasing contacts first, then management, sales, general; named people before unnamed within each."""
-    return sorted(contacts, key=lambda c: (DEPT_RANK.get(c.get("department") or "", len(DEPARTMENTS)), not c.get("name")))
+    """Purchasing contacts first, then management, sales, general; named people before unnamed within each.
+    A guessed email (info@ + the website's domain, never seen anywhere) always comes last."""
+    return sorted(contacts, key=lambda c: (c.get("email_badge") == "guessed",
+                                           DEPT_RANK.get(c.get("department") or "", len(DEPARTMENTS)), not c.get("name")))

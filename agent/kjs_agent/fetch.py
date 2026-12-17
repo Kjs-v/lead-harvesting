@@ -118,7 +118,8 @@ class Fetcher:
         except BlockedURL:
             self.stats["blocked"] += 1
             return None
-        except (httpx.HTTPError, UnicodeError):
+        except (httpx.HTTPError, httpx.InvalidURL, UnicodeError, ValueError):
+            # A broken address on one company's site must not fail that company on every run.
             self.stats["errors"] += 1
             return None
         return page if page.status == 200 else None
