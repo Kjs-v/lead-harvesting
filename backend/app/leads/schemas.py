@@ -11,6 +11,7 @@ BuyerType = Literal["importer", "distributor", "wholesaler", "retail_chain", "re
 Badge = Literal["verified", "likely", "unconfirmed", "guessed", "dead"]
 Status = Literal["new", "contacted", "sample", "negotiation", "won", "lost", "opted_out"]
 Category = Literal["active_demand", "prospect", "needs_contact"]
+Department = Literal["purchasing", "management", "sales", "general"]
 
 
 # ---------- Search tasks ----------
@@ -62,6 +63,7 @@ class RunOut(BaseModel):
 class ContactIn(BaseModel):
     name: Annotated[str, Field(max_length=200)] | None = None
     role: Annotated[str, Field(max_length=200)] | None = None
+    department: Department | None = None
     email: Annotated[str, Field(max_length=254)] | None = None
     email_badge: Badge | None = None
     phone: Annotated[str, Field(max_length=40)] | None = None
@@ -166,6 +168,7 @@ class ContactOut(BaseModel):
     id: int
     name: str | None
     role: str | None
+    department: str | None
     email: str | None
     email_badge: str | None
     phone_e164: str | None

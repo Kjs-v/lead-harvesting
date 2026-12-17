@@ -22,7 +22,9 @@ SUBPAGE_WORDS = [
     # contact first: highest value
     "contact", "kontakt", "contacto", "contato", "contatti", "contactez", "nous-contacter", "iletisim", "اتصل", "تواصل",
     "about", "a-propos", "qui-sommes", "quienes-somos", "sobre", "nosotros", "chi-siamo", "uber-uns", "hakkimizda", "من-نحن",
-    "team", "equipe", "management", "impressum", "imprint", "legal-notice", "mentions-legales",
+    "team", "equipe", "management", "leadership", "board", "directors", "our-people", "ansprechpartner",
+    "departments", "purchasing", "procurement", "einkauf", "achats", "compras",
+    "impressum", "imprint", "legal-notice", "mentions-legales", "aviso-legal",
     "product", "produits", "productos", "produtos", "brands", "marques", "marcas", "distribution", "import",
 ]
 

@@ -49,6 +49,9 @@
 .ld-badge-unconfirmed { color: var(--ld-muted); }
 .ld-badge-guessed { color: var(--ld-warn); }
 .ld-badge-dead { color: var(--ld-bad); }
+.ld-dept { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--ld-line); color: var(--ld-muted); }
+.ld-dept-purchasing { background: var(--ld-good); color: var(--ld-acc-ink); }
+.ld-dept-management { color: var(--ld-ink); font-weight: 600; }
 .ld-score { display: inline-block; min-width: 34px; text-align: center; font-weight: 700; border-radius: 6px; padding: 2px 6px; font-variant-numeric: tabular-nums; }
 .ld-score-high { background: var(--ld-acc); color: var(--ld-acc-ink); }
 .ld-score-mid { border: 1px solid var(--ld-acc); color: var(--ld-acc); }

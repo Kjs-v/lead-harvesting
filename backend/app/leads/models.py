@@ -96,6 +96,7 @@ class Contact(Base):
     company_id: Mapped[int] = mapped_column(ForeignKey("leads_companies.id", ondelete="CASCADE"), index=True)
     name: Mapped[str | None] = mapped_column(String(200))
     role: Mapped[str | None] = mapped_column(String(200))
+    department: Mapped[str | None] = mapped_column(String(20))  # purchasing | management | sales | general
     email: Mapped[str | None] = mapped_column(String(254), index=True)
     email_badge: Mapped[str | None] = mapped_column(String(15))  # verified | likely | unconfirmed | guessed | dead
     phone_e164: Mapped[str | None] = mapped_column(String(20), index=True)

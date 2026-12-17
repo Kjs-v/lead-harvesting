@@ -15,6 +15,20 @@ BADGE_RANK = {"dead": 0, "guessed": 1, "unconfirmed": 2, "likely": 3, "verified"
 FUZZY_THRESHOLD = 92
 
 
+def _same_contact(existing: list[Contact], c, email: str | None, phone: str | None) -> Contact | None:
+    """The stored contact this incoming one is: same email or phone; otherwise the same person's name, so a
+    name-only contact ("MD: Jane Doe") and a later email for Jane become one row, not two."""
+    by_value = next((x for x in existing if (email and x.email == email) or (phone and x.phone_e164 == phone)), None)
+    if by_value or not (c.name and c.name.strip()):
+        return by_value
+    name = c.name.strip().lower()
+    same_name = [x for x in existing if (x.name or "").strip().lower() == name]
+    if not (email or phone):
+        return same_name[0] if same_name else None
+    # A new email or phone may fill a name-only row, but never overwrite another email or phone of that person.
+    return next((x for x in same_name if not x.email and not x.phone_e164), None)
+
+
 def _best(a: str | None, b: str | None) -> str | None:
     if a is None:
         return b
@@ -98,7 +112,8 @@ def ingest(db: Session, item: LeadIn) -> str:
     for c in item.contacts:
         email = normalize_email(c.email)
         phone = phone_e164(c.phone, item.country)
-        if email or phone:
+        # A named person with a job title is kept even without email or phone ("MD: Jane Doe" = whom to ask for).
+        if email or phone or (c.name and c.name.strip() and c.role):
             contacts_in.append((c, email, phone))
     emails = [e for _, e, _ in contacts_in if e]
     phones = [p for _, _, p in contacts_in if p]
@@ -137,7 +152,7 @@ def ingest(db: Session, item: LeadIn) -> str:
     now = datetime.now(timezone.utc)
     existing = list(company.contacts)
     for c, email, phone in contacts_in:
-        match = next((x for x in existing if (email and x.email == email) or (phone and x.phone_e164 == phone)), None)
+        match = _same_contact(existing, c, email, phone)
         if match:
             match.seen_count += 1
             if email and match.dead_reason is None:
@@ -145,13 +160,16 @@ def ingest(db: Session, item: LeadIn) -> str:
             if phone and match.dead_reason is None:
                 match.phone_badge = _best(match.phone_badge, c.phone_badge)
                 match.whatsapp = match.whatsapp or c.whatsapp
+                match.phone_type = match.phone_type or c.phone_type
             match.name = match.name or c.name
             match.role = match.role or c.role
+            match.department = match.department or c.department
             match.email = match.email or email
             match.phone_e164 = match.phone_e164 or phone
             match.last_verified_at = now
         else:
-            new = Contact(company=company, name=c.name, role=c.role, email=email, email_badge=c.email_badge if email else None,
+            new = Contact(company=company, name=c.name, role=c.role, department=c.department, email=email,
+                          email_badge=c.email_badge if email else None,
                           phone_e164=phone, phone_type=c.phone_type, phone_badge=c.phone_badge if phone else None,
                           whatsapp=c.whatsapp, last_verified_at=now)
             db.add(new)

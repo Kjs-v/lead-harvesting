@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS leads_contacts (
 	company_id INTEGER NOT NULL, 
 	name VARCHAR(200), 
 	role VARCHAR(200), 
+	department VARCHAR(20), 
 	email VARCHAR(254), 
 	email_badge VARCHAR(15), 
 	phone_e164 VARCHAR(20), 

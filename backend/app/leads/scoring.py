@@ -60,6 +60,9 @@ def score_company(company, contacts, evidence, priority_countries=(), task_produ
         add(8, "likely phone")
     if any(c.name and c.role for c in contacts):
         add(5, "named person with role")
+    if any(c.department == "purchasing" and ((c.email and c.email_badge in USABLE) or (c.phone_e164 and c.phone_badge in USABLE))
+           for c in contacts):
+        add(5, "purchasing contact")
 
     if company.country and company.country in priority_countries:
         add(5, "priority country")

@@ -25,7 +25,8 @@ def _visible(q, user: StaffUser):
 
 
 def _filtered(user: StaffUser, category, status, country, unit, product, buyer_type, min_score, verified_only,
-              in_review, assigned_to, task_id, q, follow_up_due, found_from=None, found_to=None):
+              in_review, assigned_to, task_id, q, follow_up_due, found_from=None, found_to=None,
+              has_purchasing=False, has_management=False):
     s = _visible(select(Company), user)
     if category:
         s = s.where(Company.category == category)
@@ -47,6 +48,14 @@ def _filtered(user: StaffUser, category, status, country, unit, product, buyer_t
     if verified_only:
         s = s.where(Company.id.in_(select(Contact.company_id).where(or_(
             Contact.email_badge.in_(["verified", "likely"]), Contact.phone_badge.in_(["verified", "likely"])))))
+    live = Contact.dead_reason.is_(None)
+    if has_purchasing:  # a purchasing email or phone sales can use (not a dead or guessed one)
+        s = s.where(Company.id.in_(select(Contact.company_id).where(live, Contact.department == "purchasing", or_(
+            Contact.email_badge.in_(["verified", "likely", "unconfirmed"]),
+            Contact.phone_badge.in_(["verified", "likely", "unconfirmed"])))))
+    if has_management:  # the name of an MD, CEO, GM or owner, with or without their own email / phone
+        s = s.where(Company.id.in_(select(Contact.company_id).where(live, Contact.department == "management",
+                                                                    Contact.name.is_not(None))))
     if task_id:
         s = s.where(Company.id.in_(select(Evidence.company_id).where(Evidence.task_id == task_id)))
     if follow_up_due:
@@ -72,10 +81,12 @@ def _filters(
     verified_only: bool = False, in_review: bool = False, assigned_to: str | None = None, task_id: int | None = None,
     q: str | None = Query(None, max_length=200), follow_up_due: bool = False,
     found_from: datetime | None = None, found_to: datetime | None = None,
+    has_purchasing: bool = False, has_management: bool = False,
 ):
     return dict(category=category, status=status, country=country, unit=unit, product=product, buyer_type=buyer_type,
                 min_score=min_score, verified_only=verified_only, in_review=in_review, assigned_to=assigned_to,
-                task_id=task_id, q=q, follow_up_due=follow_up_due, found_from=found_from, found_to=found_to)
+                task_id=task_id, q=q, follow_up_due=follow_up_due, found_from=found_from, found_to=found_to,
+                has_purchasing=has_purchasing, has_management=has_management)
 
 
 def _get(db: Session, user: StaffUser, company_id: int) -> Company:
@@ -109,12 +120,13 @@ def export_csv(f: dict = Depends(_filters), db: Session = Depends(get_db), user:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["Company", "Category", "Score", "Status", "Buyer type", "Country", "City", "Website", "Products", "Units",
-                "Contact names", "Emails", "Phones", "WhatsApp", "Requirement", "Found on", "Assigned to", "Date found (UTC)"])
+                "Contact names", "Departments", "Emails", "Phones", "WhatsApp", "Requirement", "Found on", "Assigned to", "Date found (UTC)"])
     for c in rows:
         live = [x for x in c.contacts if x.dead_reason is None]
         w.writerow([cell(v) for v in [
             c.name, c.category, c.score, c.status, c.buyer_type, c.country, c.city, c.website, ", ".join(c.products), ", ".join(c.units),
             "; ".join(f"{x.name} ({x.role})" if x.role else x.name for x in live if x.name),
+            "; ".join(f"{x.email or x.phone_e164} [{x.department}]" for x in live if x.department and (x.email or x.phone_e164)),
             "; ".join(f"{x.email} [{x.email_badge}]" for x in live if x.email),
             "; ".join(f"{x.phone_e164} [{x.phone_badge}]" for x in live if x.phone_e164),
             "; ".join(x.phone_e164 for x in live if x.whatsapp and x.phone_e164),

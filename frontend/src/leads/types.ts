@@ -10,10 +10,13 @@ export const SOURCES = [
   { id: "directory_pages", label: "Directory pages (embassy lists, fair exhibitors…)" },
 ] as const;
 
+export type Department = "purchasing" | "management" | "sales" | "general";
+
 export interface Contact {
   id: number;
   name: string | null;
   role: string | null;
+  department: Department | null;
   email: string | null;
   email_badge: Badge | null;
   phone_e164: string | null;

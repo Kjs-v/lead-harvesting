@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, safeHref } from "./api";
 import type { CompanyDetail, Contact } from "./types";
 import { STATUSES } from "./types";
-import { BadgePill, CATEGORY_LABEL, ErrorBox, ScoreChip, errMsg, fmtDate, toLocalInput } from "./ui";
+import { BadgePill, CATEGORY_LABEL, DepartmentTag, ErrorBox, bestFirst, ScoreChip, errMsg, fmtDate, toLocalInput } from "./ui";
 
 function waLink(c: Contact, company: string) {
   const digits = (c.phone_e164 || "").replace(/\D/g, "");
@@ -104,9 +104,12 @@ export function LeadDetail({ id, onClose, onChanged }: { id: number; onClose: ()
             <h3>Contacts</h3>
             {lead.contacts.length === 0 && <p className="ld-muted">No email or phone found yet. The agent will search again in 30 days.</p>}
             <ul className="ld-contacts">
-              {lead.contacts.map((c) => (
+              {bestFirst(lead.contacts).map((c) => (
                 <li key={c.id} className={c.dead_reason ? "ld-dead" : ""}>
-                  {(c.name || c.role) && <div><strong>{c.name}</strong>{c.role ? ` · ${c.role}` : ""}</div>}
+                  {(c.name || c.role || c.department) && (
+                    <div><strong>{c.name}</strong>{c.role ? ` · ${c.role}` : ""} <DepartmentTag department={c.department} /></div>
+                  )}
+                  {!c.email && !c.phone_e164 && <div className="ld-muted">No email or phone of their own: ask for them by name.</div>}
                   {c.email && (
                     <div>
                       <a href={`mailto:${c.email}`}>{c.email}</a> <BadgePill badge={c.email_badge} />

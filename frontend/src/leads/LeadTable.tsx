@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, downloadCsv, type LeadFilters } from "./api";
 import type { Company } from "./types";
 import { STATUSES } from "./types";
-import { BadgePill, Empty, ErrorBox, ScoreChip, errMsg, fmtDate } from "./ui";
+import { BadgePill, DepartmentTag, Empty, ErrorBox, ScoreChip, bestFirst, errMsg, fmtDate } from "./ui";
 
 const PAGE = 50;
 
@@ -114,6 +114,8 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
           <label>To<input type="date" value={found.to} min={found.from || undefined} onChange={(e) => setFoundPart({ to: e.target.value })} /></label>
         </>}
         <label className="ld-check"><input type="checkbox" onChange={(e) => set({ verified_only: e.target.checked })} /> Verified / likely contact</label>
+        <label className="ld-check"><input type="checkbox" onChange={(e) => set({ has_purchasing: e.target.checked })} /> Has purchasing contact</label>
+        <label className="ld-check"><input type="checkbox" onChange={(e) => set({ has_management: e.target.checked })} /> Has MD/GM name</label>
         <label className="ld-check"><input type="checkbox" onChange={(e) => set({ follow_up_due: e.target.checked })} /> Follow-up due</label>
         <label>Sort
           <select value={f.sort} onChange={(e) => set({ sort: e.target.value })}>
@@ -132,7 +134,8 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
               </thead>
               <tbody>
                 {data.items.map((c) => {
-                  const live = c.contacts.filter((x) => !x.dead_reason);
+                  const live = bestFirst(c.contacts.filter((x) => !x.dead_reason));
+                  const boss = live.find((x) => x.department === "management" && x.name);
                   const email = live.find((x) => x.email);
                   const phone = live.find((x) => x.phone_e164);
                   return (
@@ -146,9 +149,10 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
                       <td>{c.buyer_type || "—"}</td>
                       <td>{c.products.slice(0, 3).join(", ") || "—"}{c.units.length ? <div className="ld-muted">{c.units.join(", ")}</div> : null}</td>
                       <td>
-                        {email && <div>{email.email} <BadgePill badge={email.email_badge} /></div>}
+                        {email && <div>{email.email} <BadgePill badge={email.email_badge} /> <DepartmentTag department={email.department} /></div>}
                         {phone && <div>{phone.phone_e164} <BadgePill badge={phone.phone_badge} />{phone.whatsapp ? " · WhatsApp" : ""}</div>}
                         {!email && !phone && <span className="ld-muted">No contact yet</span>}
+                        {boss && <div className="ld-muted">{boss.name}{boss.role ? ` · ${boss.role}` : ""}</div>}
                       </td>
                       <td>{c.status}{c.nurture_until ? <div className="ld-muted">Nurture until {c.nurture_until}</div> : null}</td>
                       <td className="ld-nowrap">{fmtDate(c.created_at)}</td>

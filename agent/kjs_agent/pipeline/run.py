@@ -10,6 +10,7 @@ from ..connectors import CONNECTORS
 from ..connectors.base import Finding
 from ..safety.denylist import host_matches, is_junk_host
 from .classify import classify
+from .contacts import DEPT_RANK, Person, best_first, department_of_email, department_of_title, find_people
 from .find_site import DEFERRED, SiteFinder
 from .extract import Extracted, company_name_from, parse_html, pick_subpages, to_e164
 from .normalize import normalize_name
@@ -147,29 +148,48 @@ async def enrich(f: Finding, task: dict, ctx, drops: Counter | None = None) -> d
     for ph in whatsapp:
         phone_seen[ph] = phone_seen.get(ph, 0) + 1
 
+    # Named people with their job title: read by rules from every page, plus any extra names the AI saw.
+    people: dict[str, Person] = {}
+    for p in pages:
+        for person in find_people(p.text, f.country):
+            people.setdefault(person.name.lower(), person)
+    if verdict:
+        for vp in verdict.people:
+            if vp.role and vp.name.lower() not in people:
+                people[vp.name.lower()] = Person(vp.name, vp.role, department_of_title(vp.role))
+    by_email = {p.email: p for p in people.values() if p.email}
+    by_phone = {p.phone: p for p in people.values() if p.phone}
+    linked: set[str] = set()
+
+    def with_person(c: dict, person: Person | None) -> dict:
+        if person:
+            c.update(name=person.name, role=person.role, department=person.department or c.get("department"))
+            linked.add(person.name.lower())
+        return c
+
     contacts = []
-    own_first = sorted(email_pages, key=lambda e: (not (company_domain and e.endswith("@" + company_domain)), -email_pages[e], e))
-    for e in own_first[:5]:
+    # Own-domain emails first, then the most useful departments (purchasing before info@), then the most repeated.
+    ranked = sorted(email_pages, key=lambda e: (not (company_domain and e.endswith("@" + company_domain)),
+                                                DEPT_RANK.get(by_email[e].department if e in by_email else department_of_email(e) or "", 9),
+                                                -email_pages[e], e))
+    for e in ranked[:8]:
         badge = await ctx.verifier.email_badge(e, company_domain, email_pages[e])
         if badge:
-            contacts.append({"email": e, "email_badge": badge})
-    for ph in sorted(phone_seen, key=lambda x: (x not in whatsapp, -phone_seen[x]))[:5]:
+            contacts.append(with_person({"email": e, "email_badge": badge, "department": department_of_email(e)}, by_email.get(e)))
+    for ph in sorted(phone_seen, key=lambda x: (x not in by_phone, x not in whatsapp, -phone_seen[x]))[:5]:
         ptype, _ = ctx.verifier.phone_info(ph)
         if ptype is None:
             continue
-        contacts.append({"phone": ph, "phone_type": ptype, "whatsapp": ph in whatsapp,
-                         "phone_badge": ctx.verifier.phone_badge(ph in whatsapp, bool(pages), phone_seen[ph])})
-    if verdict:
-        for person in verdict.people[:5]:
-            contacts.append({"name": person.name, "role": person.role})
+        contacts.append(with_person({"phone": ph, "phone_type": ptype, "whatsapp": ph in whatsapp,
+                                     "phone_badge": ctx.verifier.phone_badge(ph in whatsapp, bool(pages), phone_seen[ph])},
+                                    by_phone.get(ph)))
     if not any(c.get("email") for c in contacts) and company_domain and await ctx.verifier.domain_accepts_mail(company_domain):
-        contacts.append({"email": f"info@{company_domain}", "email_badge": "guessed"})
-    # Named people without email/phone are attached to the first real contact so they are not dropped.
-    people = [c for c in contacts if "name" in c and "email" not in c and "phone" not in c]
-    contacts = [c for c in contacts if c.get("email") or c.get("phone")]
-    if people and contacts:
-        contacts[0].setdefault("name", people[0]["name"])
-        contacts[0].setdefault("role", people[0]["role"])
+        contacts.append({"email": f"info@{company_domain}", "email_badge": "guessed", "department": "general"})
+    # People with no email or phone of their own are still sent: "MD: Jane Doe" tells sales whom to ask for.
+    for key, person in people.items():
+        if key not in linked:
+            contacts.append({"name": person.name, "role": person.role, "department": person.department})
+    contacts = best_first(contacts)
 
     # ---- country ----
     country = f.country

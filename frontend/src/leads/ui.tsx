@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Badge } from "./types";
+import type { Badge, Contact, Department } from "./types";
 
 const BADGE_TEXT: Record<Badge, string> = {
   verified: "Verified", likely: "Likely", unconfirmed: "Unconfirmed", guessed: "Guessed", dead: "Dead",
@@ -8,6 +8,22 @@ const BADGE_TEXT: Record<Badge, string> = {
 export function BadgePill({ badge }: { badge: Badge | null }) {
   if (!badge) return null;
   return <span className={`ld-badge ld-badge-${badge}`}>{BADGE_TEXT[badge]}</span>;
+}
+
+export const DEPARTMENT_LABEL: Record<Department, string> = {
+  purchasing: "Purchasing", management: "Management", sales: "Sales", general: "General",
+};
+const DEPARTMENT_RANK: Record<Department, number> = { purchasing: 0, management: 1, sales: 2, general: 3 };
+
+export function DepartmentTag({ department }: { department: Department | null }) {
+  if (!department) return null;
+  return <span className={`ld-dept ld-dept-${department}`}>{DEPARTMENT_LABEL[department]}</span>;
+}
+
+/** Most useful contact first: purchasing, management, sales, general; named people first within each. */
+export function bestFirst(contacts: Contact[]): Contact[] {
+  const rank = (c: Contact) => (c.department ? DEPARTMENT_RANK[c.department] : 4) * 2 + (c.name ? 0 : 1);
+  return [...contacts].sort((a, b) => rank(a) - rank(b) || a.id - b.id);
 }
 
 export const CATEGORY_LABEL: Record<string, string> = {
