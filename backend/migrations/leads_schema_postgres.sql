@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS leads_search_tasks (
 	sources JSON NOT NULL, 
 	directory_urls JSON NOT NULL, 
 	feed_urls JSON DEFAULT '[]', 
+	fairs JSON DEFAULT '[]', 
 	schedule_minutes INTEGER NOT NULL, 
 	keep_rule VARCHAR(20) NOT NULL, 
 	keep_min_score INTEGER NOT NULL, 
@@ -187,5 +188,27 @@ CREATE TABLE IF NOT EXISTS leads_activities (
 );
 
 CREATE INDEX IF NOT EXISTS ix_leads_activities_company_id ON leads_activities (company_id);
+
+-- Added in 0.5 (Send to portal, app/leads/portal.py)
+CREATE TABLE IF NOT EXISTS leads_portal_sends (
+	id SERIAL NOT NULL, 
+	company_id INTEGER NOT NULL, 
+	status VARCHAR(15) NOT NULL, 
+	reason VARCHAR(300), 
+	record_id INTEGER, 
+	tries INTEGER NOT NULL, 
+	next_try_at TIMESTAMP WITH TIME ZONE, 
+	sent_at TIMESTAMP WITH TIME ZONE, 
+	sent_by VARCHAR(100), 
+	created_at TIMESTAMP WITH TIME ZONE NOT NULL, 
+	updated_at TIMESTAMP WITH TIME ZONE NOT NULL, 
+	PRIMARY KEY (id), 
+	UNIQUE (company_id), 
+	FOREIGN KEY(company_id) REFERENCES leads_companies (id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS ix_leads_portal_sends_status ON leads_portal_sends (status);
+
+CREATE INDEX IF NOT EXISTS ix_leads_portal_sends_next_try_at ON leads_portal_sends (next_try_at);
 
 COMMIT;

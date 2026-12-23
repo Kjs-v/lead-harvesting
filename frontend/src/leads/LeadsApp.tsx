@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useState } from "react";
 import { HOT_SCORE, useHotLeadAlerts } from "./alerts";
 import { api, type LeadFilters } from "./api";
 import { BlockList } from "./BlockList";
+import { FairContacts } from "./FairContacts";
 import { LeadDetail } from "./LeadDetail";
 import { LeadTable } from "./LeadTable";
 import { Reports } from "./Reports";
@@ -14,6 +15,7 @@ const TABS = [
   { id: "needs", label: "📭 Needs contact" },
   { id: "review", label: "✅ Review queue" },
   { id: "tasks", label: "🔎 Search tasks" },
+  { id: "fair", label: "🤝 Fair contacts" },
   { id: "block", label: "🚫 Block list" },
   { id: "reports", label: "📊 Reports" },
 ] as const;
@@ -118,6 +120,7 @@ export function LeadsApp() {
         {tab === "needs" && <LeadTable key="n" base={{ category: "needs_contact" }} onOpen={setOpenId} refreshKey={refresh} title="Needs contact" hint="Good-fit companies without a public email or phone yet. The agent retries every 30 days." />}
         {tab === "review" && <LeadTable key="r" base={{ in_review: true }} onOpen={setOpenId} refreshKey={refresh} title="Review queue" hint="Low-score leads and possible duplicates. Approve, merge or reject." />}
         {tab === "tasks" && <Tasks />}
+        {tab === "fair" && <FairContacts onImported={bump} />}
         {tab === "block" && <BlockList />}
         {tab === "reports" && <Reports />}
       </main>

@@ -111,10 +111,11 @@ class Fetcher:
                 return Page(url=str(r.url), status=r.status_code, content_type=r.headers.get("content-type", "").lower(), body=bytes(body))
         raise BlockedURL("too many redirects")
 
-    async def get(self, url: str, *, pdf: bool = False) -> Page | None:
+    async def get(self, url: str, *, pdf: bool = False, max_bytes: int | None = None) -> Page | None:
         """Fetch a public web page politely. Returns None if blocked, failed or not 200."""
         try:
-            page = await self._raw_get(url, max_bytes=self.cfg.max_pdf_bytes if pdf else self.cfg.max_page_bytes, robots=True)
+            limit = max_bytes or (self.cfg.max_pdf_bytes if pdf else self.cfg.max_page_bytes)
+            page = await self._raw_get(url, max_bytes=limit, robots=True)
         except BlockedURL:
             self.stats["blocked"] += 1
             return None

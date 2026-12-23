@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, downloadCsv, type LeadFilters } from "./api";
-import type { Company } from "./types";
+import { PortalTag, portalSummary } from "./portal";
+import type { Company, PortalState } from "./types";
 import { STATUSES } from "./types";
 import { BadgePill, DepartmentTag, Empty, ErrorBox, ScoreChip, StatusPill, bestFirst, errMsg, fmtDay, fmtMonth, fmtTime, STATUS_LABEL } from "./ui";
 
@@ -63,6 +64,10 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
   // "Today" / "Last 7 days" are turned into dates inside load, at request time, so a tab left open past midnight moves on.
   const choice = { ...f, found, ...base, offset };
   const latest = useRef(0); // only the newest request may update the table
+  const [picked, setPicked] = useState<Set<number>>(new Set()); // ticked rows (Send to portal)
+  const [portal, setPortal] = useState<Record<string, PortalState>>({}); // what the portal said, for rows on screen
+  const [portalMsg, setPortalMsg] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
 
   const load = useCallback(async () => {
     const mine = ++latest.current;
@@ -71,6 +76,9 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
       if (mine !== latest.current) return;
       setError(null);
       setData(r);
+      const onPage = new Set(r.items.map((c) => c.id));
+      setPicked((p) => new Set([...p].filter((id) => onPage.has(id)))); // ticks only for rows still on screen
+      if (r.items.length) api.portalState(r.items.map((c) => c.id)).then((s) => mine === latest.current && setPortal(s.items), () => {});
     } catch (e) {
       if (mine === latest.current) setError(errMsg(e));
     }
@@ -183,10 +191,36 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
       {data && data.total === 0 && <Empty>No leads here yet. Add or run a search task to start finding buyers.</Empty>}
       {data && data.total > 0 && (
         <>
+          {(picked.size > 0 || portalMsg) && (
+            <div className="ld-pick-bar" role="region" aria-label="Ticked leads">
+              {picked.size > 0 && <strong>{picked.size} ticked</strong>}
+              {picked.size > 0 && (
+                <button className="ld-primary" disabled={sending} onClick={async () => {
+                  setSending(true);
+                  try {
+                    const r = await api.sendToPortal([...picked]);
+                    setPortalMsg(portalSummary(r.results, r.on));
+                    setPicked(new Set());
+                    load();
+                  } catch (e) {
+                    setError(errMsg(e));
+                  } finally {
+                    setSending(false);
+                  }
+                }}>{sending ? "Sending…" : "Send to portal"}</button>
+              )}
+              {picked.size > 0 && <button onClick={() => setPicked(new Set())}>Clear ticks</button>}
+              {portalMsg && <span className="ld-muted" role="status">{portalMsg}</span>}
+            </div>
+          )}
           <div className="ld-table-wrap">
             <table className="ld-table ld-leads">
               <thead>
-                <tr><th title="0–100: how well the company fits as a buyer. 70+ is a strong lead.">Score</th><th>Company</th><th>Country</th><th>Type</th><th>Products</th><th>Contact</th><th>Status</th><th>Date found</th></tr>
+                <tr><th className="ld-cell-tick">
+                  <input type="checkbox" aria-label="Tick every lead on this page"
+                    checked={data.items.length > 0 && data.items.every((c) => picked.has(c.id))}
+                    onChange={(e) => setPicked(e.target.checked ? new Set(data.items.map((c) => c.id)) : new Set())} />
+                </th><th title="0–100: how well the company fits as a buyer. 70+ is a strong lead.">Score</th><th>Company</th><th>Country</th><th>Type</th><th>Products</th><th>Contact</th><th>Status</th><th>Date found</th></tr>
               </thead>
               <tbody>
                 {data.items.map((c) => {
@@ -196,6 +230,10 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
                   const phone = live.find((x) => x.phone_e164);
                   return (
                     <tr key={c.id} onClick={() => onOpen(c.id)} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && onOpen(c.id)}>
+                      <td className="ld-cell-tick" onClick={(e) => e.stopPropagation()}>
+                        <input type="checkbox" aria-label={`Tick ${c.name}`} checked={picked.has(c.id)}
+                          onChange={(e) => setPicked((p) => { const n = new Set(p); if (e.target.checked) n.add(c.id); else n.delete(c.id); return n; })} />
+                      </td>
                       <td className="ld-cell-score"><ScoreChip score={c.score} /></td>
                       <td className="ld-cell-company">
                         <strong>{c.name}</strong>
@@ -212,6 +250,7 @@ export function LeadTable({ base, onOpen, refreshKey, title, hint }: {
                       </td>
                       <td data-label="Status">
                         <StatusPill status={c.status} />
+                        <PortalTag state={portal[String(c.id)]} />
                         {c.nurture_until ? <div className="ld-muted ld-nowrap" title={`Nurture until ${c.nurture_until}`}>Nurture → {fmtMonth(c.nurture_until)}</div> : null}
                       </td>
                       <td data-label="Found" className="ld-nowrap">{fmtDay(c.created_at)}<div className="ld-muted">{fmtTime(c.created_at)}</div></td>

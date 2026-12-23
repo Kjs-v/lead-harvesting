@@ -35,6 +35,7 @@ def make_engine(url: str):
 # are added at start-up when missing. Safe to run any number of times; existing data is not touched.
 NEW_COLUMNS = [("leads_task_runs", "details", "JSON"), ("leads_contacts", "department", "VARCHAR(20)"),
                ("leads_search_tasks", "feed_urls", "JSON DEFAULT '[]'"),
+               ("leads_search_tasks", "fairs", "JSON DEFAULT '[]'"),
                ("leads_companies", "search_text", "VARCHAR(700)"),
                ("leads_companies", "alert_at", "TIMESTAMP WITH TIME ZONE")]  # old tasks get an empty list, not NULL
 

@@ -1,4 +1,4 @@
-import type { BlockEntry, Company, CompanyDetail, Run, Task } from "./types";
+import type { BlockEntry, Company, CompanyDetail, Run, Task, PortalState } from "./types";
 
 /**
  * When merged into the main site, call `configureLeadsApi` once with the site's API base URL and
@@ -85,6 +85,13 @@ export const api = {
   addBlock: (b: Omit<BlockEntry, "id">) => call<BlockEntry>("POST", "/api/leads/blocklist", b),
   deleteBlock: (id: number) => call<void>("DELETE", `/api/leads/blocklist/${id}`),
   reports: (days: number) => call<Record<string, unknown>>("GET", `/api/leads/reports?days=${days}`),
+  sendToPortal: (ids: number[]) =>
+    call<{ on: boolean; results: Record<string, PortalState> }>("POST", "/api/leads/portal/send", { company_ids: ids }),
+  portalState: (ids: number[]) =>
+    call<{ on: boolean; items: Record<string, PortalState> }>("GET", `/api/leads/portal/state?ids=${ids.join(",")}`),
+  fairContacts: (body: { fair: string; method: string; csv: string }) =>
+    call<{ added: number; merged: number; skipped: { row: number; reason: string }[]; skipped_count: number }>(
+      "POST", "/api/leads/fair-contacts", body),
   agentStatus: () => call<{ online: boolean; last_heartbeat: string | null; version: string | null; recent_errors: Run[] }>("GET", "/api/leads/agent-status"),
 };
 

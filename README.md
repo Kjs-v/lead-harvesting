@@ -40,6 +40,15 @@ Finds buyers for KJS India on public websites worldwide and puts them in a **Lea
 
 **Not yet built (next phases, see architecture section 20):** site-specific tender readers (UNGM, TED) and trade-fair-specific readers (feeds cover portals that publish RSS), UN Comtrade country suggestions, deep mailbox check (Reacher), AI-drafted first messages, weekly digest email, "similar companies" search.
 
+## New in version 0.4
+
+| Area | Status |
+|---|---|
+| AI | ✅ Several free AI models in order (Gemini, Groq incl. Qwen, Zhipu GLM, Mistral, Alibaba Qwen, SiliconFlow Qwen, OpenRouter free Qwen/GLM, then local Qwen in Ollama). When one is at its limit or failing, the next one answers; rules are used when none can. Runs show which models answered. Set up: [deploy/DEPLOY.md](deploy/DEPLOY.md), "Free AI models" |
+
+| Trade fairs | ✅ New source "Trade fair exhibitors": Anuga and ISM (Cologne) and SIAL Paris. Reads each fair's public exhibitor catalogue for the task's products and for importers/distributors, in the task's countries; Anuga/ISM give email, phone and website, SIAL gives the website (contacts then come from the company's site). Leads show "Exhibitor at Anuga 2025 · Hall …" and +5 "trade fair exhibitor". Gulfood: its exhibitor list was broken on its own site when built (21 Dec 2026), so not yet |
+| LinkedIn | ✅ "Find on LinkedIn" on every lead: links that open LinkedIn people searches (Purchasing, Import, MD/GM, Key account) and the company page in the salesperson's own browser. The agent never opens LinkedIn |
+
 ## Try it on this PC
 
 **Easiest:** double-click `start.bat`. It opens the backend, the Leads pages and the agent in three windows, then the browser (token `kjs-test-123`). Close the three "KJS" windows to stop.

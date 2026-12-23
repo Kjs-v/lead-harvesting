@@ -27,9 +27,10 @@ class SearchTask(Base):
     languages: Mapped[list] = mapped_column(JSON, default=list)       # ["en", "fr"]
     keywords: Mapped[list] = mapped_column(JSON, default=list)
     exclude_keywords: Mapped[list] = mapped_column(JSON, default=list)
-    sources: Mapped[list] = mapped_column(JSON, default=list)         # osm, wikidata, web_search, directory_pages, news_feeds
+    sources: Mapped[list] = mapped_column(JSON, default=list)         # osm, wikidata, web_search, directory_pages, news_feeds, trade_fairs
     directory_urls: Mapped[list] = mapped_column(JSON, default=list)  # embassy importer lists, fair exhibitor pages...
     feed_urls: Mapped[list] = mapped_column(JSON, default=list)       # RSS / Atom: buy leads, tenders, trade news
+    fairs: Mapped[list | None] = mapped_column(JSON, default=list)    # trade fairs to read: anuga, ism, sial
     schedule_minutes: Mapped[int] = mapped_column(Integer, default=1440)
     keep_rule: Mapped[str] = mapped_column(String(20), default="all")  # all | contact_only | min_score
     keep_min_score: Mapped[int] = mapped_column(Integer, default=70)
@@ -168,3 +169,19 @@ class AgentStatus(Base):
     last_heartbeat: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     version: Mapped[str | None] = mapped_column(String(50))
     info: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class PortalSend(Base):
+    """The outbox to kjs-global-site (portal.py): one row per lead sales sent, and what the portal answered."""
+    __tablename__ = "leads_portal_sends"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("leads_companies.id", ondelete="CASCADE"), unique=True)
+    status: Mapped[str] = mapped_column(String(15), default="waiting", index=True)  # waiting|sent|duplicate|refused|failed
+    reason: Mapped[str | None] = mapped_column(String(300))
+    record_id: Mapped[int | None] = mapped_column(Integer)  # the portal's buyer record
+    tries: Mapped[int] = mapped_column(Integer, default=0)
+    next_try_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sent_by: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

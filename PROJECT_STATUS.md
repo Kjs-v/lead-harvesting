@@ -19,6 +19,27 @@ An agent that searches public websites around the world for **buyers of KJS Indi
 
 ---
 
+## 0.6 (23 Dec 2026)
+
+- **Worked from the KJS portal:** Admin > Lead harvesting in kjs-global-site shows these screens and does everything
+  through the portal, signed as the logged-in person (`backend/app/leads/auth.py`: "portal-user" signatures, the same
+  shared secret as Send to portal). The portal's permissions decide who reads, works and manages. This website stays
+  for admins with the admin token. Tests: `backend/tests/test_v06_portal_users.py`.
+
+## 0.5 (22 Dec 2026, on branch `leads-v0.4-free-ai-models`)
+
+- **Send to portal:** a button on a lead and on ticked rows. The lead becomes a buyer record in kjs-global-site
+  (portal branch `feat/lead-agent-records`). Outbox table `leads_portal_sends`: a lead waits and is tried again
+  while the portal is down. Only usable email / phone, never Review or opted-out leads. Setup: deploy/DEPLOY.md
+  "Send to portal". Code: `backend/app/leads/portal.py`.
+- **Fair contacts:** a tab to import badge scans, business cards and fair meetings (CSV). Rows without consent are
+  refused and never stored; each lead keeps a consent note; +10 "met at a trade fair". Managers only.
+  Code: `backend/app/leads/fair_contacts.py`.
+- **Start from a fair:** on a new search task, pick a fair to fill in the countries around it and the buyer types
+  (importer, distributor, wholesaler, retail chain). Fairs never publish visitors, so the agent looks for the same kind
+  of companies on the open web. The country lists are our own choice: `frontend/src/leads/fairMarkets.ts`.
+- Tests: backend 51, agent 187, e2e 35, all passing on this PC.
+
 ## 2. Current status
 
 | Item | Status |
@@ -198,6 +219,47 @@ tender readers for sites without feeds; UN Comtrade.
 - Outbox: a lead that keeps making the website fail (5xx) is set aside after 20 rounds instead of blocking all.
 - Leads page: new look (tab counts, filter chips, status pills, phone cards); a guessed info@ is listed last.
 
+### 21 Dec 2026: version 0.4.0, free AI models with automatic switching (branch `leads-v0.4-free-ai-models`)
+- The agent can use several AI models in order: free hosted Gemini, Groq, Mistral and OpenRouter, then the local
+  Ollama. Each is on when its key is set in `.env` (DEPLOY.md, "Free AI models"). No server memory needed.
+- A model at its limit (429) is rested (1 min, doubling; 1 h for a daily quota; or as long as the service says) and
+  the next one answers. A wrong key or model name rests it 6 h and says so in the log and Runs. 3 failures or
+  unusable answers in a row rest it 2 min (doubling). Each model is kept under its own requests-per-minute.
+- If no model can answer, the rules are used, as with the AI off.
+- Runs page: one line per run says which models answered, which were at their limit, and how often rules were used.
+- Default model names (changeable in `.env`): `gemini-flash-latest`, `openai/gpt-oss-20b` (Groq),
+  `mistral-small-latest`, `meta-llama/llama-3.3-70b-instruct:free` (OpenRouter). Free lists change often; check them
+  when signing up.
+- Qwen and Chinese models added the same day: Qwen on Groq; Zhipu GLM Flash (free); Alibaba Model Studio Qwen (free
+  quota for new accounts, then paid); SiliconFlow Qwen (free on the China site); free Qwen and GLM on OpenRouter; several
+  local Qwen models in Ollama. A service can have several models, tried in order: a busy model passes to the next one;
+  a used-up daily quota or a wrong key rests the whole service.
+- Tests: 18 new (179 agent tests pass).
+
+**Trade fairs and LinkedIn (same day):**
+- New source **Trade fair exhibitors** with a choice of fairs per task: **Anuga** and **ISM** (Koelnmesse, Cologne; ISM
+  2027 is 31 Jan – 3 Feb) and **SIAL Paris** (2026 exhibitors). Checked first: robots.txt of all three allows it.
+  - Anuga / ISM: the catalogue's own keyword search, once per product name and once per buyer word (importer,
+    distributor, wholesale). Other countries are left out from the list itself; each exhibitor page gives email,
+    phone, website, address, distribution channels.
+  - SIAL: its sitemaps (its search pages are closed by robots.txt). Product names that match the task lead to their
+    exhibitor (matched by address, so most product pages are never opened: wafers 143 → 35 exhibitors), plus
+    exhibitors with import/distribution/trading in their name. Exhibitor page gives website, address, activity
+    fields; contacts come from the company's own website.
+  - 60 pages per run (`AGENT_FAIR_PAGES_PER_RUN`), 5 s apart; pages kept 30 days, failed ones retried after a day,
+    so each run reads new exhibitors. Runs page says what matched, what was kept and what waits for the next run.
+  - Leads: "Exhibitor at Anuga 2025 (Cologne) · Hall … · …" and +5 "trade fair exhibitor: Anuga". Most exhibitors
+    are manufacturers: left out as competitors unless the task asks for brands or manufacturers.
+  - Live check (21 Dec): ISM + SIAL wafers for UAE and Anuga instant coffee for India read correctly; one real lead
+    with 2 emails, 2 phones and website.
+  - **Gulfood not built:** its 2027 exhibitor list (exhibitors.gulfood.com) shows "No Records Found" and its page
+    loader fails with a server error, so there is nothing to read yet. Retry when the list works (before the fair),
+    or use its exhibitor PDF in a Directory pages task.
+- **Find on LinkedIn** on every lead: LinkedIn people-search links (Purchasing, Import, MD/GM, Key account, everyone)
+  and the company page, opened in the salesperson's own browser and account. The agent never opens LinkedIn (its
+  terms forbid automated access; linkedin.com stays on the block list).
+- Tests: 8 new agent, 3 new backend, 2 new browser. All pass: 187 agent, 36 backend, 32 browser.
+
 ## 4. How the agent works today (short)
 
 - **Runs all the time.** Every 60 seconds it checks whether any search task is due.
@@ -257,7 +319,9 @@ Goal: find **Purchasing / Procurement** department contacts, and **Managing Dire
 - [ ] **Fill the Block list** with existing customers and competitors.
 - [ ] **Active demand sources:** news / Google Alerts RSS ("looking for wafer supplier"), public buy-lead pages.
 - [ ] **Tenders:** UNGM, WFP, EU TED.
-- [ ] **Trade fair exhibitor readers:** Gulfood, ISM, SIAL, Anuga, Aahar, Fancy Food.
+- [x] **Trade fair exhibitor readers:** Anuga, ISM, SIAL Paris (21 Dec 2026).
+- [ ] **More fairs:** Gulfood (its list is broken on its site for now), Aahar, Fancy Food, Saudi Food Show.
+- [ ] **Pre-fair alert:** matching exhibitors about 4 weeks before a fair, so sales can book meetings.
 - [ ] **UN Comtrade:** suggest the top importing countries for each product (HS 1905, 1806, 1704, 2101, 1901).
 - [ ] **Deep email check (Reacher):** needs outbound port 25, which shared hosting often blocks.
 - [x] **Read websites built with JavaScript** (Playwright). Done 9 Dec 2026.

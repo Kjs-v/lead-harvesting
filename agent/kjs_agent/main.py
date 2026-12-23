@@ -31,7 +31,7 @@ class Context:
         self.cfg = cfg
         self.fetcher = Fetcher(cfg)
         self.verifier = Verifier()
-        self.ai = AI(cfg.ollama_url, cfg.ollama_model)
+        self.ai = AI(cfg.ollama_url, cfg.ollama_model, providers=cfg.ai_providers())
         self.store = store or Store(cfg.store_path)
         self.renderer = Renderer(self.fetcher, cfg.timeout_seconds, cfg.max_page_bytes) if cfg.browser else None
 
@@ -158,11 +158,11 @@ async def serve(cfg: AgentConfig) -> None:
     ctx = Context(cfg)
     site = WebsiteClient(cfg.website_url, cfg.agent_secret)
     log.info("Agent %s started. Website: %s. Web search: %s. AI: %s. Browser: %s", VERSION, cfg.website_url,
-             "on" if cfg.searxng_url else "off", "on" if cfg.ollama_url else "off (rules only)", "on" if cfg.browser else "off")
+             "on" if cfg.searxng_url else "off", " > ".join(ctx.ai.names) or "off (rules only)", "on" if cfg.browser else "off")
     while True:
         try:
             await site.heartbeat(VERSION, {"outbox": ctx.store.outbox_size(), "outbox_refused": ctx.store.outbox_refused(), "fetch": ctx.fetcher.stats,
-                                           "web_search": bool(cfg.searxng_url), "ai": bool(cfg.ollama_url),
+                                           "web_search": bool(cfg.searxng_url), "ai": ctx.ai.available, "ai_models": ctx.ai.names,
                                            "browser": bool(ctx.renderer and not ctx.renderer.disabled_reason)})
             await flush_outbox(ctx, site)
             claimed = await site.claim_tasks()

@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, safeHref } from "./api";
+import { LINKEDIN_ROLES, linkedInCompanyUrl, linkedInPeopleUrl } from "./linkedin";
+import { PORTAL_DONE, PortalTag } from "./portal";
 import type { CompanyDetail, Contact } from "./types";
 import { STATUSES } from "./types";
 import { BadgePill, CATEGORY_LABEL, DepartmentTag, ErrorBox, ReasonChip, ScoreChip, bestFirst, errMsg, fmtDate, toLocalInput, STATUS_LABEL } from "./ui";
@@ -15,11 +17,14 @@ export function LeadDetail({ id, onClose, onChanged }: { id: number; onClose: ()
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [portalMsg, setPortalMsg] = useState<string | null>(null);
 
   useEffect(() => {
     let current = true;
     setLead(null);
     setError(null);
+    setPortalMsg(null);
     api.lead(id).then((l) => current && setLead(l)).catch((e) => current && setError(errMsg(e)));
     return () => { current = false; };
   }, [id]);
@@ -66,6 +71,35 @@ export function LeadDetail({ id, onClose, onChanged }: { id: number; onClose: ()
                 </p>
               </div>
             </header>
+
+            <section className="ld-portal-box" aria-label="KJS portal">
+              <div>
+                <span className="ld-label">KJS portal</span>
+                {lead.portal ? <PortalTag state={lead.portal} /> : <span className="ld-muted">Not sent yet</span>}
+                {lead.portal?.reason && !PORTAL_DONE.includes(lead.portal.status) && <div className="ld-muted">{lead.portal.reason}</div>}
+                {portalMsg && <div className="ld-muted" role="status">{portalMsg}</div>}
+              </div>
+              {!PORTAL_DONE.includes(lead.portal?.status ?? "not_sent") && (
+                <button className="ld-primary" disabled={sending || lead.in_review} title={lead.in_review ? "Approve it in the Review queue first" : undefined}
+                  onClick={async () => {
+                    setSending(true);
+                    try {
+                      const r = await api.sendToPortal([lead.id]);
+                      setPortalMsg(r.on ? null : "The portal link is not set up yet: this lead goes once it is.");
+                      const mine = r.results[String(lead.id)];
+                      if (mine?.status === "not_sent") setPortalMsg(`Can't be sent: ${mine.reason}`);
+                      setLead({ ...(await api.lead(lead.id)) });
+                      onChanged();
+                    } catch (e) {
+                      setError(errMsg(e));
+                    } finally {
+                      setSending(false);
+                    }
+                  }}>
+                  {sending ? "Sending…" : lead.portal?.status === "failed" ? "Send again" : "Send to portal"}
+                </button>
+              )}
+            </section>
 
             {lead.in_review && (
               <div className="ld-callout">
@@ -141,6 +175,19 @@ export function LeadDetail({ id, onClose, onChanged }: { id: number; onClose: ()
                 <a key={k} href={safeHref(v)} target="_blank" rel="noopener noreferrer">{k}</a>
               ))}
             </div>
+
+            <section className="ld-linkedin" aria-label="Find on LinkedIn">
+              <h3>Find on LinkedIn</h3>
+              <p className="ld-muted">Opens LinkedIn in your own browser, signed in as you. The agent never reads LinkedIn.</p>
+              <div className="ld-row">
+                {LINKEDIN_ROLES.map((r) => (
+                  <a key={r.label} className="ld-chip-link" href={linkedInPeopleUrl(lead.name, r)} target="_blank" rel="noopener noreferrer">{r.label}</a>
+                ))}
+                <a className="ld-chip-link" href={safeHref(lead.social_links.linkedin) || linkedInCompanyUrl(lead.name, lead.country)} target="_blank" rel="noopener noreferrer">
+                  Company page
+                </a>
+              </div>
+            </section>
 
             <h3>Why this score</h3>
             <ul className="ld-reasons">{lead.score_reasons.map((r) => <ReasonChip key={r} reason={r} />)}</ul>

@@ -17,6 +17,7 @@ class Store:
                                               created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS rotation(task_id INTEGER PRIMARY KEY, pos INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS site_lookup(key TEXT PRIMARY KEY, website TEXT NOT NULL, at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS fair_cache(key TEXT PRIMARY KEY, data TEXT NOT NULL, at REAL NOT NULL);
         """)
         # Before 0.3 a lead was given up after 20 failed sends, so a website outage of ~20 minutes lost leads.
         # Send those again: a failed send is no longer counted; only a lead the website refuses is set aside.
@@ -36,6 +37,14 @@ class Store:
 
     def lookup_set(self, key: str, website: str) -> None:
         self.db.execute("INSERT OR REPLACE INTO site_lookup(key, website, at) VALUES(?,?,?)", (key, website, time.time()))
+
+    def cache_get(self, key: str, days: float):
+        """A trade-fair page read earlier (list, sitemap or exhibitor), so it is not fetched again. None = not cached."""
+        row = self.db.execute("SELECT data, at FROM fair_cache WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row and time.time() - row[1] < days * 86400 else None
+
+    def cache_set(self, key: str, data) -> None:
+        self.db.execute("INSERT OR REPLACE INTO fair_cache(key, data, at) VALUES(?,?,?)", (key, json.dumps(data), time.time()))
 
     def recently_processed(self, key: str, days: int) -> bool:
         row = self.db.execute("SELECT at FROM processed WHERE key=?", (key,)).fetchone()

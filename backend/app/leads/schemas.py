@@ -6,7 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
 Str100 = Annotated[str, Field(max_length=100)]
 Str300 = Annotated[str, Field(max_length=300)]
-SourceName = Literal["osm", "wikidata", "web_search", "directory_pages", "news_feeds"]
+SourceName = Literal["osm", "wikidata", "web_search", "directory_pages", "news_feeds", "trade_fairs"]
+FairName = Literal["anuga", "ism", "sial"]
 BuyerType = Literal["importer", "distributor", "wholesaler", "retail_chain", "retailer", "brand", "manufacturer", "horeca", "other"]
 Badge = Literal["verified", "likely", "unconfirmed", "guessed", "dead"]
 Status = Literal["new", "contacted", "sample", "negotiation", "won", "lost", "opted_out"]
@@ -28,6 +29,7 @@ class TaskIn(BaseModel):
     sources: list[SourceName] = Field(min_length=1)
     directory_urls: list[HttpUrl] = Field(default_factory=list, max_length=50)
     feed_urls: list[HttpUrl] = Field(default_factory=list, max_length=50)
+    fairs: list[FairName] = Field(default_factory=list)
     schedule_minutes: int = Field(1440, ge=60, le=43200)
     keep_rule: Literal["all", "contact_only", "min_score"] = "all"
     keep_min_score: int = Field(70, ge=0, le=100)
@@ -41,7 +43,13 @@ class TaskOut(TaskIn):
     id: int
     directory_urls: list[str]
     feed_urls: list[str]
+    fairs: list[str] = Field(default_factory=list)
     next_run_at: datetime
+
+    @field_validator("fairs", mode="before")
+    @classmethod
+    def _fairs_list(cls, v):
+        return v or []
     last_run_at: datetime | None
     created_by: str | None
     created_at: datetime
@@ -156,7 +164,13 @@ class AgentTask(BaseModel):
     sources: list[str]
     directory_urls: list[str]
     feed_urls: list[str]
+    fairs: list[str] = Field(default_factory=list)
     max_companies_per_run: int
+
+    @field_validator("fairs", mode="before")
+    @classmethod
+    def _fairs_list(cls, v):
+        return v or []
 
 
 class AgentTasksResponse(BaseModel):
@@ -233,10 +247,23 @@ class CompanyOut(BaseModel):
     contacts: list[ContactOut]
 
 
+class PortalState(BaseModel):
+    """Send to portal (portal.py): waiting | sent | duplicate | refused | failed."""
+    status: str
+    reason: str = ""
+    sent_at: datetime | None = None
+    tries: int = 0
+
+
 class CompanyDetail(CompanyOut):
     description: str | None
     evidence: list[EvidenceOut]
     activities: list[ActivityOut]
+    portal: PortalState | None = None  # None = never sent
+
+
+class PortalSendIn(BaseModel):
+    company_ids: Annotated[list[int], Field(min_length=1, max_length=200)]
 
 
 class CompanyPage(BaseModel):
@@ -274,3 +301,10 @@ class BlockIn(BaseModel):
 class BlockOut(BlockIn):
     model_config = ConfigDict(from_attributes=True)
     id: int
+
+
+class FairContactsIn(BaseModel):
+    """Fair contacts CSV (fair_contacts.py): people met at a fair who agreed to be contacted."""
+    fair: Annotated[str, Field(min_length=2, max_length=60)]  # e.g. "Gulfood 2027"
+    method: Literal["badge_scan", "business_card", "meeting"] = "badge_scan"
+    csv: Annotated[str, Field(min_length=1, max_length=2_000_000)]  # the file's text

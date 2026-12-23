@@ -295,3 +295,21 @@
   .ld-detail-head { padding-right: 44px; }
   .ld-drawer { padding: 18px 16px 40px; }
 }
+.ld-linkedin .ld-row { gap: 6px; }
+.ld-linkedin p { margin: 0 0 6px; font-size: 12px; }
+.ld-chip-link {
+  font-size: 13px; padding: 3px 10px; border: 1px solid var(--ld-line); border-radius: 99px; text-decoration: none;
+  background: var(--ld-card); color: var(--ld-info) !important;
+}
+.ld-chip-link:hover { border-color: var(--ld-info); background: var(--ld-info-soft); }
+
+/* Send to portal (0.5): the lead page's box, the ticked-rows bar, the portal tag on a row */
+.ld-portal-box { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; border: 1px solid var(--ld-line, #e5e7eb); border-radius: var(--ld-radius); padding: 10px 12px; margin: 12px 0; }
+.ld-portal-box .ld-label { display: block; }
+.ld-pick-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin: 8px 0; border-radius: var(--ld-radius); background: var(--ld-hover); }
+.ld-cell-tick { width: 36px; text-align: center; }
+.ld-cell-tick input { width: 18px; height: 18px; cursor: pointer; }
+.ld-portal { display: inline-block; margin-top: 4px; padding: 1px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--ld-hover); color: #334155; }
+.ld-portal-sent, .ld-portal-duplicate { background: #dcfce7; color: #166534; }
+.ld-portal-waiting { background: #fef3c7; color: #92400e; }
+.ld-portal-refused, .ld-portal-failed, .ld-portal-not_sent { background: #fee2e2; color: #991b1b; }

@@ -1,6 +1,6 @@
 # KJS Lead Agent: End-to-End Test Plan
 
-**Created:** 9 Dec 2026 · **P1 run:** 9 Dec 2026 · **Main test products:** Agglomerated Instant Coffee, Spray-Dried Instant Coffee (Unit 1)
+**Created:** 9 Dec 2026 · **P1 run:** 9 Dec 2026 · **Updated:** 22 Dec 2026 (versions 0.4 and 0.5: free AI models, LinkedIn, fair readers, Send to portal, fair contacts, Start from a fair: P1-25 to P1-40, P2-18 to P2-33, P3-12 to P3-18) · **Main test products:** Agglomerated Instant Coffee, Spray-Dried Instant Coffee (Unit 1)
 
 This plan lists every test needed before and after go-live, grouped into **3 priorities**:
 
@@ -14,13 +14,14 @@ This plan lists every test needed before and after go-live, grouped into **3 pri
 - **How:** `Auto` = covered by an automated test (named), `Auto (to add)` = should be automated, `Manual` = a person checks it.
 - **Status:** ✅ passing · ⏳ not run yet · ❌ known failing.
 
-**Automated suites** (last run 9 Dec 2026):
+**Automated suites** (last run 22 Dec 2026):
 
 | Suite | Result |
 |---|---|
-| Agent | 53 pass |
-| Backend | 15 pass |
-| Browser (Playwright) | 26 pass |
+| Agent | 187 pass |
+| Backend | 51 pass |
+| Browser (Playwright) | 35 pass |
+| Portal side (kjs-global-site `backend/tests/test_lead_agent.py`) | 14 pass |
 
 The **P1 coffee tests** are in `frontend/e2e/p1-coffee.spec.ts` (data in `frontend/e2e/coffee-data.ts`) and in `agent/tests/test_agent.py` (`test_p1_…`).
 ```bash
@@ -28,6 +29,11 @@ cd agent   && ..\.venv\Scripts\python -m pytest -q
 cd backend && ..\.venv\Scripts\python -m pytest -q
 cd frontend && npm run test:e2e                          # everything
 cd frontend && npx playwright test e2e/p1-coffee.spec.ts # only the P1 coffee tests
+```
+
+The portal side of Send to portal is tested in the kjs-global-site repo (needs its test database):
+```bash
+cd kjs-global-site/backend && .venv/Scripts/python.exe -m pytest -q tests/test_lead_agent.py
 ```
 
 ---
@@ -114,6 +120,25 @@ Used by automated tests only. They use made-up `.example` websites and are **nev
 | P1-22 | Export | CSV export of filtered coffee leads opens in Excel; formula injection escaped | File downloads; `=HYPERLINK` shown as text | Auto: `P1-22` (Playwright: product filter → only coffee leads, Date found column, `=HYPERLINK` escaped) | ✅ |
 | P1-23 | Deploy | Server deployment per DEPLOY.md: 5 containers running, main website untouched, HTTPS works on leads.kjsindia.com | All checks in DEPLOY.md step 7 pass | Manual | ⏳ |
 | P1-24 | Deploy | Nightly backup runs, and a restore works | Backup file created; `restore.sh` restores to a test DB | Manual | ⏳ |
+| P1-25 | Portal security | The portal refuses a call with no signature, the wrong secret, an old timestamp (over 5 minutes) or a changed body | 401 every time; nothing saved | Auto: portal `test_unsigned_wrong_and_old_calls_are_refused` | ✅ |
+| P1-26 | Portal security | Portal without `LEAD_AGENT_SECRET` (or under 32 characters); `lead_agent` switched off in modules.ini | 503 "not set up" / 404 | Auto: portal `test_closed_without_a_secret_and_404_when_off` | ✅ |
+| P1-27 | Portal security | A normal staff login (no signature) cannot post leads to the portal | 401 | Auto: portal `test_a_staff_login_is_not_enough` | ✅ |
+| P1-28 | Send to portal | Send one lead: it becomes a buyer record marked "Lead agent", with the best contact (verified email first, WhatsApp phone first, purchasing person first) and score, fairs and reasons in the notes | Record in the portal; lead shows "Sent to portal" | Auto: `test_send_maps_the_best_contact_and_marks_it_sent` + portal `test_signed_call_saves_records_as_lead_agent` | ✅ |
+| P1-29 | Send to portal | Send the same lead twice; send a buyer already imported from Excel or already an enquiry | Never a second record: "already sent", "already imported" or "already in the system" | Auto: portal `test_same_lead_twice_is_saved_once`, `test_buyer_already_imported_is_a_duplicate` + `test_duplicate_and_refused_answers` | ✅ |
+| P1-30 | Send to portal | Try to send a lead in Review, an opted-out buyer, and a lead with only guessed contacts | Not sent; the reason is shown ("in review", "opted out", "no usable contact") | Auto: `test_only_leads_that_can_be_called_are_sent` | ✅ |
+| P1-31 | Send to portal | Portal down while sending | Lead shows "Waiting"; retried (5 min, then longer); arrives when the portal is back; after 10 failed tries shows "Failed" | Auto: `test_portal_down_waits_and_is_tried_again`, `test_gives_up_after_the_last_try` | ✅ |
+| P1-32 | Fair contacts | Import a CSV where one row has Consent "yes" and one "no" | Only the "yes" row becomes a lead, with the note "Consent to be contacted: given at …"; the "no" row is listed as skipped and never stored | Auto: `test_only_consenting_rows_become_leads` + e2e `a badge-scan CSV becomes leads…` | ✅ |
+| P1-33 | Fair contacts | A buyer who opted out earlier is in the fair CSV with Consent "yes" | Skipped "opted out earlier"; not brought back | Auto: `test_an_opted_out_buyer_is_not_brought_back` | ✅ |
+| P1-34 | Fair contacts | A sales user (not manager) tries to import | Refused (403) | Auto: `test_managers_only` | ✅ |
+| P1-35 | Portal security | A lead id longer than 60 characters; a request over 1 MB sent in chunks (no size header) | Long id refused, never cut (two leads never merge); big request stopped at 1 MB | Auto: portal `test_a_long_key_is_refused_never_cut`, `test_a_big_body_without_content_length_is_stopped` | ✅ |
+| P1-36 | Deploy | On the server: `docker network create kjs_leads`, both apps joined, same secret in both `.env` files. From outside the server, call `https://<portal>/api/v1/integrations/lead-agent/records` | Lead app reaches the portal; the outside call is refused by Nginx | Manual | ⏳ |
+| P1-37 | Deploy | Portal migration 0075 on a copy of the production database (after relinking it to #188/#189, whichever merged last) | `alembic upgrade head` works; old records show source "import" | Manual | ⏳ |
+| P1-38 | Real run | On the server: send 3 real leads from leads.kjsindia.com | They appear on the portal Leads page under "Lead agent" with the tag, and auto-assign gives them to a sales person | Manual | ⏳ |
+| P1-39 | AI models | A wrong API key for a free AI service | That service rests; the next model answers; the key never appears in the logs | Auto: `test_wrong_key_or_model_rests_long_and_never_logs_the_key` | ✅ |
+| P1-40 | LinkedIn | "Find on LinkedIn" on a lead | Opens a LinkedIn search in a new tab; the agent itself never calls LinkedIn | Auto: e2e `Find on LinkedIn opens LinkedIn searches…` | ✅ |
+| P1-41 | Portal access | From KJS portal Admin > Lead harvesting: open lists, a lead, tasks, block list, reports | Same data as this website; each call signed as the person | Auto: portal `test_lead_harvest.py`, `test_v06_portal_users.py` + Manual on the portal | ✅ / ⏳ manual |
+| P1-42 | Portal access | Portal person with harvest.view only: tries to add a note; with harvest.work but not manage: tries to add a search task | Note refused by the portal (403); task refused by this platform ("Managers only") | Auto: `test_view_only_cannot_change_anything`, `test_sales_cannot_do_manager_things_through_the_portal` | ✅ |
+| P1-43 | Portal access | A forged, changed or old portal call (other user, other role, changed body or path) | 401, nothing changed | Auto: `test_a_forged_or_changed_portal_call_is_refused` (9 cases) | ✅ |
 
 ## 3. P2: Should pass (first 2 weeks)
 
@@ -136,6 +161,22 @@ Used by automated tests only. They use made-up `.example` websites and are **nev
 | P2-15 | Sources | One source failing (e.g. Wikidata down) doesn't stop the others | Run report shows "failed" for that source only | Auto: `test_run_task_handles_failing_source…` | ✅ |
 | P2-16 | Sources | OpenStreetMap with the cities from **C1–C6** returns businesses | Each city finds ≥ 1 business, or a clear "place not found" | Manual | ⏳ |
 | P2-17 | Units | Coffee leads tagged **unit1**; Unit 1 filter shows them | Correct | Auto (to add) | ✅ (coffee leads tagged unit1) |
+| P2-18 | AI models | The first free model hits its limit, runs out of daily quota, or the network fails | The next model answers; the busy one rests (longer each time it fails in a row) | Auto: `test_model_at_its_limit_is_rested…`, `test_rest_follows_retry_after…`, `test_network_failure_tries_the_next_model` | ✅ |
+| P2-19 | AI models | Qwen and other Chinese services: only services with a key are turned on; a used-up quota rests the whole service, a wrong model name only that model | As described | Auto: `test_chinese_and_qwen_services`, `test_config_turns_on_only_services_with_a_key`, `test_used_up_quota_or_wrong_key_rests_the_whole_service`, `test_wrong_model_name_rests_only_that_model` | ✅ |
+| P2-20 | AI models | All online models busy; old single-Ollama settings | Local Ollama answers last; old settings still work | Auto: `test_local_ollama_is_the_last_fallback…`, `test_old_single_ollama_setup_still_works` | ✅ |
+| P2-21 | Fair readers | Task with Anuga and ISM ticked, product "wafers" | Exhibitors that sell or buy the product are kept, others dropped; each has its exhibitor page as evidence | Auto: `test_anuga_reads_product_and_buyer_searches…`, `test_koelnmesse_list_and_exhibitor_page` + Manual: one real run on the server | ✅ / ⏳ real run |
+| P2-22 | Fair readers | Task with SIAL Paris ticked | Exhibitors found through the site maps | Auto: `test_sial_uses_sitemaps…`, `test_comexposium_exhibitor_page` | ✅ |
+| P2-23 | Fair readers | One fair website down or changed | "Could not read <fair>" in the run report; the other fairs and sources still run | Auto: `test_unreadable_fair_says_so_and_other_fairs_still_run` | ✅ |
+| P2-24 | Fair readers | A lead found as a fair exhibitor | "Exhibitor at <fair>" in Why this score; leads from other sources don't get it | Auto: `test_fair_exhibitor_gets_a_reason_on_the_lead`, `test_other_sources_get_no_fair_reason` | ✅ |
+| P2-25 | Fair readers | Tick fairs on a task, save, open it again | Fairs still ticked; the agent receives them | Auto: e2e `trade fairs: tick fairs, save…` + `test_task_with_fairs_reaches_the_agent` | ✅ |
+| P2-26 | Send to portal | Tick 5 rows, "Send to portal"; open one lead | Each row shows its portal tag; the lead page "KJS portal" section shows the status and "Send again" | Auto: e2e `ticked leads are queued for the portal…` + `test_state_for_many_leads` | ✅ |
+| P2-27 | Send to portal | The portal refuses a lead (e.g. unknown category, no email or phone) | The lead shows the portal's own reason | Auto: `test_a_refused_call_waits_with_the_portals_message` + portal `test_refused_leads_say_why` | ✅ |
+| P2-28 | Send to portal | Products map to the right portal category (coffee, wafers, biscuits, chocolate-bars…); change `config/lead_agent.ini` | Right category; the ini change works without a restart | Auto: portal `test_category_map_comes_from_the_ini` + Manual: sales check the map | ✅ / ⏳ sales check |
+| P2-29 | Portal Leads page | "Lead agent" source filter; the status line | Only agent records, each with a "Lead agent" tag; status line only for people with `records.lead_agent` | Auto: portal `test_leads_page_lists_only_agent_records_with_their_tag`, `test_status_allowed_and_forbidden` | ✅ |
+| P2-30 | Fair contacts | Import the same file twice; a file without a Company or Consent column | Second import adds nothing ("already imported"); the file without the column is refused with a clear message | Auto: `test_the_same_file_twice_adds_nothing`, `test_a_file_without_consent_or_company_column_is_refused` | ✅ |
+| P2-31 | Fair contacts | An imported fair contact | +10 "met at a trade fair: <fair>" in Why this score | Auto: e2e `a badge-scan CSV becomes leads…` | ✅ |
+| P2-32 | Start from a fair | New task, "Start from a fair" → Gulfood | Name, countries (AE, SA, OM…), languages and buyer types filled in; products untouched | Auto: e2e `starting a task from a fair fills in its markets…` + Manual: sales check the country list of each fair | ✅ / ⏳ sales check |
+| P2-33 | Fair contacts | A real export from the badge-scanner app (e.g. Gulfood's) and a sheet of typed business cards | Columns recognised (Company, Name, Job title, Email, Phone, Country, Consent) | Manual | ⏳ |
 
 ## 4. P3: Nice to pass (before scaling up)
 
@@ -152,6 +193,13 @@ Used by automated tests only. They use made-up `.example` websites and are **nev
 | P3-09 | Browser support | Leads pages in Chrome, Edge and Firefox; alerts allowed / blocked | Works; "Alerts blocked" shown when blocked | Manual | ⏳ |
 | P3-10 | Storage blocked | Browser storage blocked | Page still works | Auto: `page does not go blank…` | ✅ |
 | P3-11 | Long run | Agent runs 7 days with C1–C6 daily | No memory growth; heartbeat steady; backups present | Manual | ⏳ |
+| P3-12 | AI models | Many requests in a short time | Requests spaced; extra ones go to the next model; no wait longer than the max wait | Auto: `test_requests_are_spaced_and_spill_over…`, `test_no_wait_longer_than_max_wait` | ✅ |
+| P3-13 | Fair readers | A fair with more exhibitors than the page budget | Stops at the budget; the next run carries on where it stopped | Auto: `test_page_budget_stops_and_the_next_run_carries_on` | ✅ |
+| P3-14 | Send to portal | More than 50 leads in one call | Portal refuses the call; the lead app sends in batches of 50 | Auto: portal `test_too_many_leads_in_one_call` | ✅ |
+| P3-15 | Send to portal | Tick and send 200 leads | All arrive within a few minutes; both apps stay fast | Manual | ⏳ |
+| P3-16 | Fair contacts | A 2000-row CSV (the limit) and a 2001-row CSV | First imports in under a minute; second refused with a clear message | Manual | ⏳ |
+| P3-17 | Portal security | A correctly signed body that is not JSON | Clear 422 "The leads could not be read" | Auto: portal `test_a_signed_body_that_is_not_json_is_a_clear_422` | ✅ (found and fixed a 500 error) |
+| P3-18 | Send to portal | Restart the lead backend while leads are "Waiting" | They are sent after the restart; no duplicates | Manual | ⏳ |
 
 ---
 
@@ -183,8 +231,8 @@ Used by automated tests only. They use made-up `.example` websites and are **nev
 
 | Priority | Passed | Total | Signed off by | Date |
 |---|---|---|---|---|
-| P1 | 19 (+2 automated part passes, server check pending) · ❌ 1 (P1-09, needs web search: K7) · ⏳ 2 server-only | 24 | | |
-| P2 | 9 (+3 partly) | 17 | | |
-| P3 | 5 | 11 | | |
+| P1 | 19 (+2 automated part passes, server check pending) · ❌ 1 (P1-09, needs web search: K7) · ⏳ 2 server-only · **0.4–0.5:** 13 ✅, 3 ⏳ (P1-36 to P1-38 on the server) | 40 | | |
+| P2 | 9 (+3 partly) · **0.4–0.5:** 12 ✅ (+3 partly), 1 ⏳ | 33 | | |
+| P3 | 5 · **0.4–0.5:** 4 ✅, 3 ⏳ | 18 | | |
 
 *Update the Status column and this table after every test round.*

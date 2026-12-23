@@ -95,9 +95,11 @@ def test_old_database_gets_new_columns_with_safe_values():
         c.execute(text("CREATE TABLE leads_search_tasks (id INTEGER PRIMARY KEY, name VARCHAR(200))"))
         c.execute(text("INSERT INTO leads_search_tasks VALUES (1, 'old task')"))
         c.execute(text("CREATE TABLE leads_contacts (id INTEGER PRIMARY KEY, email VARCHAR(254))"))
-    assert set(upgrade_schema(engine)) == {"leads_search_tasks.feed_urls", "leads_contacts.department"}
+    assert set(upgrade_schema(engine)) == {"leads_search_tasks.feed_urls", "leads_contacts.department",
+                                           "leads_search_tasks.fairs"}
     with engine.begin() as c:
         assert c.execute(text("SELECT feed_urls FROM leads_search_tasks")).scalar() == "[]"
+        assert c.execute(text("SELECT fairs FROM leads_search_tasks")).scalar() == "[]"
     assert upgrade_schema(engine) == []
 
 

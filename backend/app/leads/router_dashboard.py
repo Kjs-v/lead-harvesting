@@ -8,12 +8,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from . import scoring, service
+from . import fair_contacts, portal, scoring, service
 from .normalize import fold
 from .auth import StaffUser, require_manager, require_staff
 from .db import get_db
 from .models import Activity, AgentStatus, BlockEntry, Company, Contact, Evidence, SearchTask, TaskRun
-from .schemas import (ActivityIn, AlertPage, BlockIn, BlockOut, CompanyDetail, CompanyPage, LeadPatch, RunOut, TaskIn, TaskOut)
+from .schemas import (ActivityIn, AlertPage, BlockIn, BlockOut, CompanyDetail, CompanyPage, FairContactsIn, LeadPatch,
+                      PortalSendIn, RunOut, TaskIn, TaskOut)
 
 router = APIRouter(prefix="/api/leads", tags=["leads"])
 
@@ -173,7 +174,48 @@ def get_lead(company_id: int, db: Session = Depends(get_db), user: StaffUser = D
     c = _get(db, user, company_id)
     c.activities = db.scalars(select(Activity).where(Activity.company_id == c.id)
                               .order_by(Activity.created_at.desc(), Activity.id.desc()).limit(200)).all()
+    c.portal = portal.state_of(db, [c.id]).get(c.id)
     return c
+
+
+# ---------- Fair contacts (badge scans, business cards; fair_contacts.py) ----------
+@router.post("/fair-contacts")
+def import_fair_contacts(body: FairContactsIn, db: Session = Depends(get_db), user: StaffUser = Depends(require_manager)):
+    """People met at a fair who agreed to be contacted. Rows without consent are refused, never stored."""
+    try:
+        return fair_contacts.import_rows(db, fair=body.fair, method=body.method, text=body.csv, user_id=user.id)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+# ---------- Send to portal (kjs-global-site buyer records; portal.py) ----------
+@router.post("/portal/send")
+def send_to_portal(body: PortalSendIn, db: Session = Depends(get_db), user: StaffUser = Depends(require_staff)):
+    """Queue the leads for the portal and try to deliver them now. A lead the portal can't take yet stays waiting
+    and is tried again in the background. Answer: {"on", "results": {id: {"status", "reason"}}}."""
+    ids = list(dict.fromkeys(body.company_ids))
+    companies = db.scalars(_visible(select(Company).where(Company.id.in_(ids)), user)
+                           .options(selectinload(Company.contacts))).all()
+    found = {c.id for c in companies}
+    results = {i: {"status": "not_sent", "reason": "lead not found"} for i in ids if i not in found}
+    results |= portal.queue(db, list(companies), user.id)
+    if portal.settings.portal_on:
+        portal.deliver_due(db)
+        for i, st in portal.state_of(db, list(found)).items():
+            results[i] = {"status": st["status"], "reason": st["reason"]}
+    return {"on": portal.settings.portal_on, "results": results}
+
+
+@router.get("/portal/state")
+def portal_state(ids: str = Query(..., max_length=2000), db: Session = Depends(get_db),
+                 user: StaffUser = Depends(require_staff)):
+    """{id: {"status", "reason", "sent_at"}} for the listed lead ids (comma-separated) that were ever sent."""
+    try:
+        wanted = [int(x) for x in ids.split(",") if x.strip()][:200]
+    except ValueError:
+        raise HTTPException(422, "ids must be numbers separated by commas") from None
+    visible = set(db.scalars(_visible(select(Company.id).where(Company.id.in_(wanted)), user)).all())
+    return {"on": portal.settings.portal_on, "items": portal.state_of(db, sorted(visible))}
 
 
 @router.patch("/{company_id:int}", response_model=CompanyDetail)

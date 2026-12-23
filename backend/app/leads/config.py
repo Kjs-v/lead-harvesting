@@ -22,6 +22,18 @@ class LeadsSettings:
     admin_token: str = field(default_factory=lambda: os.getenv("LEADS_ADMIN_TOKEN", ""))
     unit2_launch: date = field(default_factory=lambda: date.fromisoformat(os.getenv("LEADS_UNIT2_LAUNCH", "2027-03-01")))
     signature_window_seconds: int = 300
+    # Send to portal (portal.py): kjs-global-site's address on the private Docker network, e.g. http://backend:8000,
+    # and the secret both sides sign with (= LEAD_AGENT_SECRET on the portal, 32+ characters). Either empty = off.
+    portal_url: str = field(default_factory=lambda: os.getenv("LEADS_PORTAL_URL", ""))
+    portal_secret: str = field(default_factory=lambda: os.getenv("LEADS_PORTAL_SECRET", ""))
+    portal_batch: int = field(default_factory=lambda: max(1, min(200, int(os.getenv("LEADS_PORTAL_BATCH", "50")))))
+    portal_max_tries: int = field(default_factory=lambda: max(1, int(os.getenv("LEADS_PORTAL_MAX_TRIES", "10"))))
+    portal_timeout_seconds: float = 20
+    portal_every_seconds: int = field(default_factory=lambda: max(30, int(os.getenv("LEADS_PORTAL_EVERY_SECONDS", "300"))))
+
+    @property
+    def portal_on(self) -> bool:
+        return bool(self.portal_url) and len(self.portal_secret) >= 32
 
 
 settings = LeadsSettings()

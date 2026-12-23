@@ -1,0 +1,15 @@
+# Send to portal (kjs-global-site buyer records, portal backlog R146): puts this backend on the private network it
+# shares with the portal's backend. Only the two API containers join it, so nothing else is reachable either way.
+#
+# Not in docker-compose.yml on purpose: the network must exist first, or every start would fail. Once, on the server:
+#   docker network create kjs_leads          (the portal's deploy.sh then adds its own side by itself)
+# Then add this file to .env, so every `docker compose` command (start, backup, restore) uses it:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.portal.yml
+# and set LEADS_PORTAL_URL=http://kjs-backend:8000 and LEADS_PORTAL_SECRET (= LEAD_AGENT_SECRET in the portal's .env).
+services:
+  backend:
+    networks: [internal, kjs_leads]
+
+networks:
+  kjs_leads:
+    external: true

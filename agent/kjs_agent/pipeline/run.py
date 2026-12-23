@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from ..connectors import CONNECTORS
 from ..connectors.base import Finding
 from ..safety.denylist import host_matches, is_junk_host
+from .ai import usage_note
 from .classify import classify
 from .contacts import DEPT_RANK, Person, best_first, department_of_email, department_of_title, find_people
 from .find_site import DEFERRED, SiteFinder
@@ -202,7 +203,7 @@ async def enrich(f: Finding, task: dict, ctx, drops: Counter | None = None) -> d
         country = task["countries"][0]
 
     first = pages[0] if pages else None
-    name = f.name if f.source in ("osm", "wikidata", "directory_pages") else (company_name_from(first) if first else "") or f.name
+    name = f.name if f.source in ("osm", "wikidata", "directory_pages", "trade_fairs") else (company_name_from(first) if first else "") or f.name
     requirement = f.requirement or (verdict.requirement if verdict else None)
     kind = f.kind
     if kind == "prospect" and requirement and (cls.demand or (verdict and verdict.requirement)):
@@ -232,6 +233,8 @@ async def run_task(task: dict, ctx, blocked_domains: set[str] = frozenset(), blo
     """on_lead(lead) is awaited as soon as each lead is ready, so it can be sent at once instead of at the end.
     Every company found is accounted for: each report's details say why companies were dropped."""
     result = RunResult()
+    if hasattr(ctx.ai, "take_usage"):
+        ctx.ai.take_usage()  # count AI use from this run only
     findings: list[Finding] = []
     reports: dict[str, SourceReport] = {}
     for src in task.get("sources") or []:
@@ -334,6 +337,10 @@ async def run_task(task: dict, ctx, blocked_domains: set[str] = frozenset(), blo
         return lead
 
     result.leads = [l for l in await asyncio.gather(*(one(f) for f in ready)) if l]
+    take = getattr(ctx.ai, "take_usage", None)
+    note = usage_note(take()) if take else None
+    if note and result.reports:  # which AI models answered this run (and which were at their limit)
+        result.reports[0].details.setdefault("notes", []).append(note)
     for src, counts in drops.items():
         if src in reports and (c := {k: v for k, v in counts.items() if v}):
             reports[src].details["dropped"] = dict(sorted(c.items(), key=lambda kv: -kv[1]))
