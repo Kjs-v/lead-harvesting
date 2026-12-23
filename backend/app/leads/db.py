@@ -33,7 +33,11 @@ def make_engine(url: str):
 
 # Columns added after the first release. create_all() makes new tables but never changes existing ones, so these
 # are added at start-up when missing. Safe to run any number of times; existing data is not touched.
-NEW_COLUMNS = [("leads_task_runs", "details", "JSON")]
+NEW_COLUMNS = [("leads_task_runs", "details", "JSON"), ("leads_contacts", "department", "VARCHAR(20)"),
+               ("leads_search_tasks", "feed_urls", "JSON DEFAULT '[]'"),
+               ("leads_search_tasks", "fairs", "JSON DEFAULT '[]'"),
+               ("leads_companies", "search_text", "VARCHAR(700)"),
+               ("leads_companies", "alert_at", "TIMESTAMP WITH TIME ZONE")]  # old tasks get an empty list, not NULL
 
 
 def upgrade_schema(engine) -> list[str]:
@@ -53,6 +57,40 @@ def upgrade_schema(engine) -> list[str]:
                 continue
             added.append(f"{table}.{column}")
     return added
+
+
+# Indexes added after a table already existed: create_all() never adds them to an existing table.
+NEW_INDEXES = [
+    ("ix_leads_companies_alert_at", "leads_companies", "alert_at"),
+]
+
+
+def upgrade_indexes(engine) -> list[str]:
+    """Create any missing NEW_INDEXES (PostgreSQL and SQLite both know CREATE INDEX IF NOT EXISTS)."""
+    added = []
+    insp = inspect(engine)
+    tables = set(insp.get_table_names())
+    for name, table, column in NEW_INDEXES:
+        if table in tables and name not in {ix["name"] for ix in insp.get_indexes(table)}:
+            with engine.begin() as conn:
+                conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({column})"))
+            added.append(name)
+    return added
+
+
+def fill_search_text(engine, batch: int = 1000) -> int:
+    """Fill search_text for companies saved before 0.3 (new ones get it when saved). Safe to run at every start."""
+    from .normalize import fold
+    done = 0
+    while True:
+        with engine.begin() as conn:
+            rows = conn.execute(text("SELECT id, name, city FROM leads_companies WHERE search_text IS NULL LIMIT :n"),
+                                {"n": batch}).all()
+            if not rows:
+                return done
+            conn.execute(text("UPDATE leads_companies SET search_text = :t WHERE id = :id"),
+                         [{"id": r.id, "t": fold(f"{r.name} {r.city or ''}")[:700]} for r in rows])
+            done += len(rows)
 
 
 def configure(factory: sessionmaker) -> None:

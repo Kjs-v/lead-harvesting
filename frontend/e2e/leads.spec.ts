@@ -85,6 +85,52 @@ test.describe("lead lists", () => {
     expect(download.suggestedFilename()).toMatch(/^kjs-leads-\d{4}-\d\d-\d\d\.csv$/);
     expect(readFileSync(await download.path(), "utf-8")).toContain("Lagos Foods Distribution Ltd");
   });
+
+  test("simple filters: extra ones under More filters, Clear all resets everything", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: /Prospects/ }).click();
+    const lagos = page.locator(".ld-table tbody tr", { hasText: "Lagos Foods Distribution Ltd" });
+    await expect(lagos).toBeVisible();
+    await expect(page.getByLabel("Score at least")).toBeHidden();       // hidden until asked for
+    await page.getByRole("button", { name: /More filters/ }).click();
+    await page.getByLabel("Score at least").fill("100");
+    await expect(page.getByText("No leads here yet")).toBeVisible();
+    await page.getByRole("button", { name: /Fewer filters/ }).click();
+    await expect(page.getByRole("button", { name: "More filters (1) ▾" })).toBeVisible(); // a hidden filter is still shown as in use
+    await page.getByLabel("Search").fill("Lagos");
+    await page.getByRole("button", { name: "Clear all" }).click();
+    await expect(page.getByLabel("Search")).toHaveValue("");
+    await expect(page.getByRole("button", { name: "More filters ▾" })).toBeVisible();
+    await expect(lagos).toBeVisible();
+  });
+
+  test("custom date + time range limits the list and the CSV download", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: /Prospects/ }).click();
+    // Today and the next whole minute, in the browser's own time zone (the leads were all found before it).
+    const { day, next, minutesLeft } = await page.evaluate(() => {
+      const d = new Date(Date.now() + 60_000);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      return { day, next: `${pad(d.getHours())}:${pad(d.getMinutes())}`, minutesLeft: 24 * 60 - (d.getHours() * 60 + d.getMinutes()) };
+    });
+    test.skip(minutesLeft < 3, "too close to midnight for a same-day time range");
+    await page.getByLabel("Date found").selectOption("custom");
+    await page.getByLabel("From", { exact: true }).fill(day);
+    await page.getByLabel("To", { exact: true }).fill(day);
+    await page.getByLabel("From time").fill("00:00");
+    await page.getByLabel("To time").fill("23:59");
+    await expect(page.locator(".ld-table tbody tr", { hasText: "Lagos Foods Distribution Ltd" })).toBeVisible();
+    await expect(page.locator(".ld-range-text")).toContainText("→");
+
+    await page.getByLabel("From time").fill(next); // from a minute from now: nothing found yet
+    await expect(page.getByText("No leads here yet")).toBeVisible();
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Export to Excel (CSV)" }).click(),
+    ]);
+    expect(readFileSync(await download.path(), "utf-8")).not.toContain("Lagos Foods Distribution Ltd");
+  });
 });
 
 test.describe("lead details", () => {
@@ -104,6 +150,25 @@ test.describe("lead details", () => {
 
     await page.keyboard.press("Escape");
     await expect(d).toHaveCount(0);
+  });
+
+  test("Find on LinkedIn opens LinkedIn searches in a new tab; the agent never calls LinkedIn", async ({ page }) => {
+    const linkedinCalls: string[] = [];
+    page.on("request", (r) => r.url().includes("linkedin.com") && linkedinCalls.push(r.url()));
+    await login(page);
+    await page.getByRole("tab", { name: /Prospects/ }).click();
+    await row(page, "Lagos Foods Distribution Ltd").click();
+    const li = drawer(page).getByRole("region", { name: "Find on LinkedIn" });
+    const purchasing = li.getByRole("link", { name: "Purchasing" });
+    const href = await purchasing.getAttribute("href");
+    expect(href).toMatch(/^https:\/\/www\.linkedin\.com\/search\/results\/people\/\?keywords=/);
+    const words = new URL(href!).searchParams.get("keywords");
+    expect(words).toBe('"Lagos Foods Distribution" purchase OR purchasing OR procurement OR buyer OR sourcing'); // "Ltd" left out
+    await expect(purchasing).toHaveAttribute("target", "_blank");
+    await expect(li.getByRole("link", { name: "MD / GM" })).toBeVisible();
+    const company = await li.getByRole("link", { name: "Company page" }).getAttribute("href");
+    expect(new URL(company!).searchParams.get("keywords")).toBe("Lagos Foods Distribution Nigeria");
+    expect(linkedinCalls).toEqual([]); // links only: nothing is loaded from LinkedIn
   });
 
   test("a note that fails to save is kept in the box", async ({ page }) => {
@@ -182,6 +247,26 @@ test.describe("search tasks", () => {
     await urls.pressSequentially("https://b.example/members");
     await expect(urls).toHaveValue("https://a.example/list.pdf\nhttps://b.example/members");
   });
+
+  test("trade fairs: tick fairs, save, and they are still ticked when the task is opened again", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: "Search tasks" }).click();
+    await page.getByRole("button", { name: "New task" }).click();
+    await page.getByLabel("Name").fill("Fair check e2e");
+    await page.getByLabel("Products (comma separated)").fill("wafers");
+    await expect(page.getByRole("checkbox", { name: /^Anuga/ })).toHaveCount(0); // only shown with the source ticked
+    await page.getByRole("checkbox", { name: /Trade fair exhibitors/ }).check();
+    await page.getByRole("checkbox", { name: /^ISM/ }).check();
+    await page.getByRole("checkbox", { name: /^SIAL Paris/ }).check();
+    const saved = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/tasks"));
+    await page.getByRole("button", { name: /Save|Create/ }).click();
+    const body = (await saved).request().postDataJSON();
+    expect(body.fairs).toEqual(["ism", "sial"]);
+    expect(body.sources).toContain("trade_fairs");
+    await page.locator(".ld-card", { hasText: "Fair check e2e" }).getByRole("button", { name: "Edit" }).click();
+    await expect(page.getByRole("checkbox", { name: /^ISM/ })).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: /^Anuga/ })).not.toBeChecked();
+  });
 });
 
 test.describe("block list and reports", () => {
@@ -234,6 +319,45 @@ test.describe("alerts", () => {
     await page.clock.runFor(31_000);
     await expect.poll(() => page.evaluate(() => (window as unknown as { __shown: { title: string; body: string }[] }).__shown))
       .toEqual([{ title: "🔥 New buyer request", body: "Dubai Coffee Buyers LLC · AE · instant coffee" }]);
+  });
+});
+
+test.describe("v0.3 alerts", () => {
+  test("a new buyer request from a company already in the list pops up", async ({ page }) => {
+    await page.addInitScript(() => {
+      const shown: { title: string; body?: string }[] = [];
+      (window as unknown as { __shown: typeof shown }).__shown = shown;
+      class FakeNotification {
+        static permission = "granted";
+        static async requestPermission() { return "granted"; }
+        onclick: (() => void) | null = null;
+        constructor(title: string, opts?: { body?: string }) { shown.push({ title, body: opts?.body }); }
+        close() {}
+      }
+      Object.defineProperty(window, "Notification", { value: FakeNotification });
+    });
+    // A plain prospect saved before the page is opened
+    await agentPost("/internal/agent/leads", { leads: [{
+      external_key: "e2e:lisbon-1", source: "osm", kind: "prospect", name: "Lisbon Snack Distribution",
+      website: "https://lisbonsnack-e2e.pt", country: "PT", buyer_type: "distributor", products: [], units: [],
+      contacts: [{ email: "info@lisbonsnack-e2e.pt", email_badge: "unconfirmed" }],
+    }] });
+    await page.clock.install();
+    await login(page);
+    await page.getByRole("button", { name: /Turn on alerts|Alerts on/ }).click();
+    await expect(page.getByRole("button", { name: "🔔 Alerts on" })).toBeVisible();
+    await page.clock.runFor(31_000);
+    await page.evaluate(() => { (window as unknown as { __shown: unknown[] }).__shown.length = 0; });
+
+    // The same company (same website) now asks to buy: merged into the old lead, and still a pop-up.
+    await agentPost("/internal/agent/leads", { leads: [{
+      external_key: "e2e:lisbon-rfq", source: "news_feeds", kind: "active_demand", name: "Lisbon Snack Distribution",
+      website: "https://lisbonsnack-e2e.pt", country: "PT", products: ["wafers"], units: ["unit2"],
+      requirement: "Looking for suppliers of wafers", contacts: [],
+    }] });
+    await page.clock.runFor(31_000);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __shown: { title: string; body: string }[] }).__shown))
+      .toEqual([{ title: "🔥 New buyer request", body: "Lisbon Snack Distribution · PT · wafers" }]);
   });
 });
 
@@ -318,5 +442,54 @@ test.describe("0.2.1 run reports", () => {
     // The long error wraps inside the card instead of making the page scroll sideways
     const width = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(width).toBeLessThanOrEqual(1);
+  });
+});
+
+test.describe("send to portal", () => {
+  test("ticked leads are queued for the portal; the row and the lead page show it", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: /Prospects/ }).click();
+    await expect(row(page, "Lagos Foods Distribution Ltd")).toBeVisible();
+    await page.getByRole("checkbox", { name: "Tick Lagos Foods Distribution Ltd" }).check();
+    await expect(page.getByText("1 ticked")).toBeVisible();
+    await expect(drawer(page)).toHaveCount(0); // ticking never opens the lead
+    await page.getByRole("button", { name: "Send to portal" }).click();
+    // The e2e server has no portal set up: the lead waits and goes once it is
+    await expect(page.getByRole("status").filter({ hasText: "not set up yet" })).toBeVisible();
+    await expect(row(page, "Lagos Foods Distribution Ltd").getByText("Waiting to go to the portal")).toBeVisible();
+    await row(page, "Lagos Foods Distribution Ltd").click();
+    await expect(drawer(page).getByLabel("KJS portal")).toContainText("Waiting to go to the portal");
+  });
+});
+
+test.describe("fair contacts and fair markets", () => {
+  test("a badge-scan CSV becomes leads; a row without consent is refused", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: /Fair contacts/ }).click();
+    await page.getByLabel("Fair and year").fill("Gulfood 2027");
+    await page.getByLabel("CSV file").setInputFiles({
+      name: "scans.csv", mimeType: "text/csv",
+      buffer: Buffer.from("Company,Name,Job title,Email,Country,Consent\n" +
+        "Doha Snacks Trading,Ahmed Saleh,Purchasing manager,ahmed@dohasnacks-e2e.qa,Qatar,yes\n" +
+        "Said No Ltd,Lina,Buyer,lina@saidno-e2e.example,Qatar,no\n"),
+    });
+    await page.getByRole("button", { name: "Import" }).click();
+    await expect(page.getByRole("status")).toContainText("1 new lead");
+    await expect(page.getByRole("status")).toContainText("Row 3: no consent to be contacted");
+    await page.getByRole("tab", { name: /Prospects/ }).click();
+    await row(page, "Doha Snacks Trading").click();
+    await expect(drawer(page)).toContainText("met at a trade fair: Gulfood 2027");
+    await expect(drawer(page)).toContainText("Consent to be contacted: given at Gulfood 2027");
+  });
+
+  test("starting a task from a fair fills in its markets and buyer types", async ({ page }) => {
+    await login(page);
+    await page.getByRole("tab", { name: /Search tasks/ }).click();
+    await page.getByRole("button", { name: "New task" }).click();
+    await page.getByLabel("Start from a fair (optional)").selectOption("gulfood");
+    await expect(page.getByLabel("Name")).toHaveValue("Buyers around Gulfood");
+    await expect(page.getByLabel("Countries (2-letter codes)")).toHaveValue(/AE, SA, OM/);
+    await expect(page.getByRole("checkbox", { name: "importer" })).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: "retail chain" })).toBeChecked();
   });
 });

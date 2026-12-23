@@ -8,7 +8,7 @@ set "LEADS_ADMIN_TOKEN=kjs-test-123"
 set "LEADS_DATABASE_URL=sqlite:///%LOCALAPPDATA:\=/%/kjs_leads_test.db"
 set "AGENT_STORE_PATH=%LOCALAPPDATA%\kjs_agent_test.db"
 set "AGENT_WEBSITE_URL=http://localhost:8000"
-rem Headless browser for JavaScript websites (needs: pip install -r agentequirements-browser.txt)
+rem Headless browser for JavaScript websites (needs: pip install -r agent\requirements-browser.txt)
 set "AGENT_BROWSER=1"
 rem ========================================
 
@@ -28,6 +28,14 @@ set "SECRET_FILE=%LOCALAPPDATA%\kjs_leads_secret.txt"
 if not exist "%SECRET_FILE%" "%PY%" -c "import secrets;print(secrets.token_hex(32))" > "%SECRET_FILE%"
 set /p LEADS_AGENT_SECRET=<"%SECRET_FILE%"
 set "AGENT_SECRET=%LEADS_AGENT_SECRET%"
+
+rem Send to portal: on when the KJS website runs on this PC (backend on port 8001) and the secret file exists.
+rem The same secret is LEAD_AGENT_SECRET in kjs-global-site\.env. Without the file, Send to portal stays off.
+set "PORTAL_SECRET_FILE=%LOCALAPPDATA%\kjs_portal_secret.txt"
+if exist "%PORTAL_SECRET_FILE%" (
+  set /p LEADS_PORTAL_SECRET=<"%PORTAL_SECRET_FILE%"
+  set "LEADS_PORTAL_URL=http://127.0.0.1:8001"
+)
 
 rem Don't start a second copy if one is already running.
 netstat -ano | findstr /r /c:":8000 .*LISTENING" >nul && (

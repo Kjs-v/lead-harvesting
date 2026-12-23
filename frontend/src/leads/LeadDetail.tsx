@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { api, safeHref } from "./api";
+import { LINKEDIN_ROLES, linkedInCompanyUrl, linkedInPeopleUrl } from "./linkedin";
+import { PORTAL_DONE, PortalTag } from "./portal";
 import type { CompanyDetail, Contact } from "./types";
 import { STATUSES } from "./types";
-import { BadgePill, CATEGORY_LABEL, ErrorBox, ScoreChip, errMsg, fmtDate, toLocalInput } from "./ui";
+import { BadgePill, CATEGORY_LABEL, DepartmentTag, ErrorBox, ReasonChip, ScoreChip, bestFirst, errMsg, fmtDate, toLocalInput, STATUS_LABEL } from "./ui";
 
 function waLink(c: Contact, company: string) {
   const digits = (c.phone_e164 || "").replace(/\D/g, "");
@@ -15,11 +17,14 @@ export function LeadDetail({ id, onClose, onChanged }: { id: number; onClose: ()
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [portalMsg, setPortalMsg] = useState<string | null>(null);
 
   useEffect(() => {
     let current = true;
     setLead(null);
     setError(null);
+    setPortalMsg(null);
     api.lead(id).then((l) => current && setLead(l)).catch((e) => current && setError(errMsg(e)));
     return () => { current = false; };
   }, [id]);
@@ -67,6 +72,35 @@ export function LeadDetail({ id, onClose, onChanged }: { id: number; onClose: ()
               </div>
             </header>
 
+            <section className="ld-portal-box" aria-label="KJS portal">
+              <div>
+                <span className="ld-label">KJS portal</span>
+                {lead.portal ? <PortalTag state={lead.portal} /> : <span className="ld-muted">Not sent yet</span>}
+                {lead.portal?.reason && !PORTAL_DONE.includes(lead.portal.status) && <div className="ld-muted">{lead.portal.reason}</div>}
+                {portalMsg && <div className="ld-muted" role="status">{portalMsg}</div>}
+              </div>
+              {!PORTAL_DONE.includes(lead.portal?.status ?? "not_sent") && (
+                <button className="ld-primary" disabled={sending || lead.in_review} title={lead.in_review ? "Approve it in the Review queue first" : undefined}
+                  onClick={async () => {
+                    setSending(true);
+                    try {
+                      const r = await api.sendToPortal([lead.id]);
+                      setPortalMsg(r.on ? null : "The portal link is not set up yet: this lead goes once it is.");
+                      const mine = r.results[String(lead.id)];
+                      if (mine?.status === "not_sent") setPortalMsg(`Can't be sent: ${mine.reason}`);
+                      setLead({ ...(await api.lead(lead.id)) });
+                      onChanged();
+                    } catch (e) {
+                      setError(errMsg(e));
+                    } finally {
+                      setSending(false);
+                    }
+                  }}>
+                  {sending ? "Sending…" : lead.portal?.status === "failed" ? "Send again" : "Send to portal"}
+                </button>
+              )}
+            </section>
+
             {lead.in_review && (
               <div className="ld-callout">
                 In review{lead.possible_duplicate_of ? ` — possible duplicate of lead #${lead.possible_duplicate_of}` : " — score below the task's threshold"}.
@@ -83,7 +117,7 @@ export function LeadDetail({ id, onClose, onChanged }: { id: number; onClose: ()
             <div className="ld-grid2">
               <label>Status
                 <select value={lead.status} onChange={(e) => act(() => api.updateLead(lead.id, { status: e.target.value as CompanyDetail["status"] }))}>
-                  {STATUSES.map((s) => <option key={s}>{s}</option>)}
+                  {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
                 </select>
               </label>
               <label>Follow-up
@@ -104,25 +138,30 @@ export function LeadDetail({ id, onClose, onChanged }: { id: number; onClose: ()
             <h3>Contacts</h3>
             {lead.contacts.length === 0 && <p className="ld-muted">No email or phone found yet. The agent will search again in 30 days.</p>}
             <ul className="ld-contacts">
-              {lead.contacts.map((c) => (
-                <li key={c.id} className={c.dead_reason ? "ld-dead" : ""}>
-                  {(c.name || c.role) && <div><strong>{c.name}</strong>{c.role ? ` · ${c.role}` : ""}</div>}
+              {bestFirst(lead.contacts).map((c) => (
+                <li key={c.id} className={`ld-contact${c.dead_reason ? " ld-dead" : ""}`}>
+                  {(c.name || c.role || c.department) && (
+                    <div className="ld-contact-who"><strong>{c.name}</strong>{c.role ? <span className="ld-muted"> · {c.role}</span> : null} <DepartmentTag department={c.department} /></div>
+                  )}
+                  {!c.email && !c.phone_e164 && <div className="ld-muted">No email or phone of their own: ask for them by name.</div>}
                   {c.email && (
-                    <div>
+                    <div className="ld-contact-line">
+                      <span className="ld-icon" aria-hidden="true">✉</span>
                       <a href={`mailto:${c.email}`}>{c.email}</a> <BadgePill badge={c.email_badge} />
                       {!c.dead_reason && c.email_badge !== "dead" && (
-                        <button className="ld-link" onClick={() => act(() => api.addActivity(lead.id, { type: "bounce", contact_id: c.id }))}>Email bounced</button>
+                        <button className="ld-mini" onClick={() => act(() => api.addActivity(lead.id, { type: "bounce", contact_id: c.id }))}>Email bounced</button>
                       )}
                     </div>
                   )}
                   {c.phone_e164 && (
-                    <div>
+                    <div className="ld-contact-line">
+                      <span className="ld-icon" aria-hidden="true">☎</span>
                       <a href={`tel:${c.phone_e164}`}>{c.phone_e164}</a> {c.phone_type && <span className="ld-muted">{c.phone_type}</span>} <BadgePill badge={c.phone_badge} />
                       {c.whatsapp && c.phone_badge !== "dead" && (
                         <a className="ld-wa" href={waLink(c, lead.name)} target="_blank" rel="noopener noreferrer">WhatsApp</a>
                       )}
                       {!c.dead_reason && c.phone_badge !== "dead" && (
-                        <button className="ld-link" onClick={() => act(() => api.addActivity(lead.id, { type: "wrong_number", contact_id: c.id }))}>Wrong number</button>
+                        <button className="ld-mini" onClick={() => act(() => api.addActivity(lead.id, { type: "wrong_number", contact_id: c.id }))}>Wrong number</button>
                       )}
                     </div>
                   )}
@@ -130,15 +169,28 @@ export function LeadDetail({ id, onClose, onChanged }: { id: number; onClose: ()
                 </li>
               ))}
             </ul>
-            <div className="ld-row">
+            <div className="ld-row ld-links">
               {safeHref(lead.contact_form_url) && <a href={safeHref(lead.contact_form_url)} target="_blank" rel="noopener noreferrer">Contact form</a>}
               {Object.entries(lead.social_links).map(([k, v]) => safeHref(v) && (
                 <a key={k} href={safeHref(v)} target="_blank" rel="noopener noreferrer">{k}</a>
               ))}
             </div>
 
+            <section className="ld-linkedin" aria-label="Find on LinkedIn">
+              <h3>Find on LinkedIn</h3>
+              <p className="ld-muted">Opens LinkedIn in your own browser, signed in as you. The agent never reads LinkedIn.</p>
+              <div className="ld-row">
+                {LINKEDIN_ROLES.map((r) => (
+                  <a key={r.label} className="ld-chip-link" href={linkedInPeopleUrl(lead.name, r)} target="_blank" rel="noopener noreferrer">{r.label}</a>
+                ))}
+                <a className="ld-chip-link" href={safeHref(lead.social_links.linkedin) || linkedInCompanyUrl(lead.name, lead.country)} target="_blank" rel="noopener noreferrer">
+                  Company page
+                </a>
+              </div>
+            </section>
+
             <h3>Why this score</h3>
-            <ul className="ld-reasons">{lead.score_reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+            <ul className="ld-reasons">{lead.score_reasons.map((r) => <ReasonChip key={r} reason={r} />)}</ul>
             <p className="ld-muted">Products: {lead.products.join(", ") || "—"} · Units: {lead.units.join(", ") || "—"}{lead.nurture_until ? ` · Nurture until ${lead.nurture_until}` : ""}</p>
             {lead.description && <p>{lead.description}</p>}
 

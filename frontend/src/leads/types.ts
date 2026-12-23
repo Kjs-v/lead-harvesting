@@ -8,12 +8,24 @@ export const SOURCES = [
   { id: "wikidata", label: "Wikidata (companies by country)" },
   { id: "web_search", label: "Web search (SearXNG)" },
   { id: "directory_pages", label: "Directory pages (embassy lists, fair exhibitors…)" },
+  { id: "news_feeds", label: "News and buy-request feeds (tender portals, buy-lead sites…)" },
+  { id: "trade_fairs", label: "Trade fair exhibitors (Anuga, ISM, SIAL Paris)" },
 ] as const;
+
+/** Fairs the agent can read (agent connectors/fairs.py). */
+export const FAIRS = [
+  { id: "anuga", label: "Anuga, Cologne (all food; next: Oct 2027)" },
+  { id: "ism", label: "ISM, Cologne (sweets, biscuits, snacks; next: 31 Jan – 3 Feb 2027)" },
+  { id: "sial", label: "SIAL Paris (all food; 2026 exhibitors)" },
+] as const;
+
+export type Department = "purchasing" | "management" | "sales" | "general";
 
 export interface Contact {
   id: number;
   name: string | null;
   role: string | null;
+  department: Department | null;
   email: string | null;
   email_badge: Badge | null;
   phone_e164: string | null;
@@ -68,13 +80,24 @@ export interface Company {
   social_links: Record<string, string>;
   created_at: string;
   updated_at: string;
+  alert_at?: string | null;
   contacts: Contact[];
+}
+
+/** Send to portal (kjs-global-site buyer records). */
+export type PortalStatus = "waiting" | "sent" | "duplicate" | "refused" | "failed" | "not_sent";
+export interface PortalState {
+  status: PortalStatus;
+  reason: string;
+  sent_at?: string | null;
+  tries?: number;
 }
 
 export interface CompanyDetail extends Company {
   description: string | null;
   evidence: Evidence[];
   activities: Activity[];
+  portal: PortalState | null; // null = never sent
 }
 
 export interface Task {
@@ -90,6 +113,8 @@ export interface Task {
   exclude_keywords: string[];
   sources: string[];
   directory_urls: string[];
+  feed_urls: string[];
+  fairs?: string[];
   schedule_minutes: number;
   keep_rule: "all" | "contact_only" | "min_score";
   keep_min_score: number;

@@ -192,6 +192,89 @@ scp "root@SERVER_IP:/opt/kjs-leads-backups/leads-*.sql.gz" C:\Users\shirv\Docume
 
 ---
 
+## Free AI models (version 0.4, no server memory needed)
+
+The agent can use free hosted AI services instead of (or before) the local Ollama. They run on the services' own
+computers, so the server needs no extra memory. The agent asks them **in order**. When one is at its free limit, refuses
+the key, or keeps failing, it is **rested** and the next one answers; it is asked first again when its limit should have
+reset. If none can answer, the agent uses its rules, as with the AI off, so leads keep coming.
+
+1. Sign up (free, **one account per service**: extra accounts to get around a limit break the services' terms) and
+   create an API key:
+   - Gemini: https://aistudio.google.com/apikey
+   - Groq: https://console.groq.com/keys
+   - Mistral: https://console.mistral.ai/api-keys (free "Experiment" plan)
+   - Zhipu GLM (China): https://z.ai, API keys. The GLM "Flash" models are free. With an account on the China
+     site (bigmodel.cn) also set `AGENT_AI_ZHIPU_URL=https://open.bigmodel.cn/api/paas/v4`
+   - Qwen (Alibaba Model Studio, Qwen's own service): https://modelstudio.console.alibabacloud.com. **Free quota for
+     new accounts only, then it charges.** Turn on the option that stops calls when the free quota is used up.
+   - SiliconFlow (China): https://cloud.siliconflow.cn. Some Qwen models are free on the China site; sign-up may
+     need a Chinese phone number. Skip it if you can't sign up.
+   - OpenRouter: https://openrouter.ai/keys (only models whose name ends in `:free` cost nothing: Qwen, GLM, Llama;
+     about 50 free requests a day for the whole account)
+2. Put the keys in `.env` and restart the agent:
+   ```bash
+   cd /opt/kjs-leads/deploy
+   nano .env        # fill the AGENT_AI_..._KEY= lines for the services you signed up for
+   docker compose up -d agent
+   docker compose logs agent | grep "AI:"     # e.g. "AI: gemini > groq:gpt-oss-20b > groq:qwen3-32b > zhipu:glm-4.7-flash ..."
+   ```
+3. After a run, open **Runs**. A line like `AI: gemini: 25 answers · groq: 4 answers, at its limit 1×` says which
+   models answered. `key or model name refused, check .env` means a wrong key or an old model name: set a current one
+   with `AGENT_AI_<NAME>_MODEL` (see the service's model list) and restart the agent.
+
+Default order and models (each can be changed in `.env`; several models per service, comma-separated):
+
+| Service | Default models | Free? |
+|---|---|---|
+| gemini | gemini-flash-latest | Free tier |
+| groq | openai/gpt-oss-20b, qwen/qwen3-32b | Free tier |
+| zhipu | glm-4.7-flash, glm-4.5-flash | Free Flash models |
+| mistral | mistral-small-latest | Free "Experiment" plan |
+| qwen | qwen-flash, qwen-plus | Free quota for new accounts, then paid |
+| siliconflow | Qwen/Qwen3-8B, Qwen/Qwen2.5-7B-Instruct | Free models on the China site |
+| openrouter | qwen/qwen3.8-27b:free, z-ai/glm-4.7-flash:free, meta-llama/llama-3.3-70b-instruct:free | ~50 free requests a day |
+| ollama (local) | AGENT_OLLAMA_MODEL, e.g. `qwen2.5:3b,qwen2.5:1.5b` | Free, uses server memory |
+
+A model that is busy is rested and the next model (of the same service or the next service) answers. A used-up
+daily quota or a wrong key rests every model of that service; a wrong model name rests only that model.
+
+Good to know:
+- The Chinese services (Zhipu, Alibaba Qwen, SiliconFlow) store data under Chinese law. The agent sends them only
+  public website text, the same as the others.
+- Free tiers may use what is sent to them to improve their models. The agent sends only text from public websites,
+  never anything from the Leads database.
+- Free limits and model names change without notice. Leaving a service out just means the others answer more.
+- Contacts are still read only by rules from the page; every AI answer is checked as before.
+- When most runs say `rules only for …` or `at its limit` all day, the free limits are too small: that is the time to
+  look at a paid model (PROJECT_STATUS.md section 6).
+
+## Send to portal (version 0.5)
+
+Sales press "Send to portal" on a lead, or on ticked rows, and the lead becomes a buyer record in the KJS portal
+(kjs-global-site), where auto-assign gives it out. Both apps run on this server and talk over a private Docker
+network; nothing goes over the internet.
+
+1. Once, on the server: `docker network create kjs_leads`
+
+2. Make one secret (32+ characters): `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`
+
+3. In this folder's `.env`, uncomment `COMPOSE_FILE=docker-compose.yml:docker-compose.portal.yml`, and set
+   `LEADS_PORTAL_URL=http://kjs-backend:8000` and `LEADS_PORTAL_SECRET=<the secret>`.
+
+4. In the portal's `.env`, set `LEAD_AGENT_SECRET=<the same secret>`, and in its `config/modules.ini` set
+   `lead_agent = admin` (admins first) or `on`. Run the portal's `./deploy.sh`: it joins the network by itself.
+
+5. Here: `docker compose up -d`.
+
+6. Check: open a lead with a verified email, press "Send to portal". It should say "Sent to portal". If the portal
+   can't be reached, the lead says "Waiting" and is tried again every 5 minutes (LEADS_PORTAL_EVERY_SECONDS), with a
+   longer wait after each try; after 10 tries (LEADS_PORTAL_MAX_TRIES) it says "Not sent" and can be sent again.
+
+Only leads with a usable email or phone go (never a guessed or dead one), never a lead still in Review or one that
+opted out. A buyer the portal already has comes back as "Already in the portal".
+
+
 ## Turning on the AI (later, optional)
 
 Wait about a week, then check there's room. Run `free -h`: the **available** column should show **at least 4 GB**.
@@ -274,7 +357,22 @@ docker compose restart searxng        # SearXNG reads its settings file only whe
 ```
 
 **Check the containers were rebuilt.** The `CREATED` column of `docker compose ps` should say "seconds/minutes ago" for
-`agent`, `backend` and `web`. The badge on the Leads page shows the agent's version, for example **Agent online · v0.2.1**.
+`agent`, `backend` and `web`. The badge on the Leads page shows the agent's version, for example **Agent online · v0.3.0**.
+
+### Version 0.3 notes
+
+- **Take the backup first** (`bash backup.sh`). At start the backend adds four columns by itself:
+  `leads_contacts.department`, `leads_search_tasks.feed_urls`, `leads_companies.search_text` and
+  `leads_companies.alert_at`, then fills `search_text` for the leads already there (a few seconds for thousands of
+  leads). Existing data isn't changed.
+- **Rebuild all three containers** (`agent`, `backend`, `web`): the Leads page has new filters, department tags, the
+  feed source and a new alert check (`GET /api/leads/alerts`). An old page with a new backend still works.
+- New optional setting `AGENT_AI_LIST_CHUNKS` (default 20): with AI on, how many 120-line parts of one official list
+  or PDF the AI splits into companies. With AI off (the default on `kjs-prod`) nothing changes: the rules do it.
+- Leads that older agents gave up after a website outage are sent again when the new agent starts.
+- New source on the task form: **News and buy-request feeds**. Paste RSS / Atom links, for example a Google Alert set
+  to "Deliver to: RSS feed" for `"looking for" "instant coffee" supplier`.
+- Phones: the Leads page now registers a small file `/leads-sw.js` so pop-ups work on Android Chrome. Nothing to set up.
 
 ### Version 0.2.1 notes
 

@@ -1,6 +1,6 @@
 # KJS Lead Agent: Project Status and Roadmap
 
-**Last updated:** 10 Dec 2026 (version 0.2.1: PR #2 https://github.com/Kjs-v/lead-harvesting/pull/2, waiting to be merged; PR #1 merged 9 Dec)
+**Last updated:** 17 Dec 2026 (version 0.3.0 on branch `leads-v0.3-contacts-sources`, not yet merged or deployed; PR #2 (0.2.1) merged)
 
 This file says what has been built, what is planned, and which paid tools could make the system better later. Update it whenever the project changes. The full technical design is in [LEAD_AGENT_ARCHITECTURE.md](LEAD_AGENT_ARCHITECTURE.md). How to run it is in [README.md](README.md). How to deploy it is in [deploy/DEPLOY.md](deploy/DEPLOY.md).
 
@@ -18,6 +18,27 @@ An agent that searches public websites around the world for **buyers of KJS Indi
   - `frontend/src/leads/`: the Leads pages (React)
 
 ---
+
+## 0.6 (23 Dec 2026)
+
+- **Worked from the KJS portal:** Admin > Lead harvesting in kjs-global-site shows these screens and does everything
+  through the portal, signed as the logged-in person (`backend/app/leads/auth.py`: "portal-user" signatures, the same
+  shared secret as Send to portal). The portal's permissions decide who reads, works and manages. This website stays
+  for admins with the admin token. Tests: `backend/tests/test_v06_portal_users.py`.
+
+## 0.5 (22 Dec 2026, on branch `leads-v0.4-free-ai-models`)
+
+- **Send to portal:** a button on a lead and on ticked rows. The lead becomes a buyer record in kjs-global-site
+  (portal branch `feat/lead-agent-records`). Outbox table `leads_portal_sends`: a lead waits and is tried again
+  while the portal is down. Only usable email / phone, never Review or opted-out leads. Setup: deploy/DEPLOY.md
+  "Send to portal". Code: `backend/app/leads/portal.py`.
+- **Fair contacts:** a tab to import badge scans, business cards and fair meetings (CSV). Rows without consent are
+  refused and never stored; each lead keeps a consent note; +10 "met at a trade fair". Managers only.
+  Code: `backend/app/leads/fair_contacts.py`.
+- **Start from a fair:** on a new search task, pick a fair to fill in the countries around it and the buyer types
+  (importer, distributor, wholesaler, retail chain). Fairs never publish visitors, so the agent looks for the same kind
+  of companies on the open web. The country lists are our own choice: `frontend/src/leads/fairMarkets.ts`.
+- Tests: backend 51, agent 187, e2e 35, all passing on this PC.
 
 ## 2. Current status
 
@@ -155,6 +176,90 @@ An agent that searches public websites around the world for **buyers of KJS Indi
 
 ---
 
+### 17 Dec 2026: version 0.3.0 (branch `leads-v0.3-contacts-sources`)
+**Better contacts (Priority 1 items 1–5 below):**
+- Each email gets a department: Purchasing (purchase@, procurement@, import@, einkauf@…), Management (md@, ceo@…),
+  Sales, General (info@…). Named people are read with their job title in several languages, without AI.
+- An email or phone is linked to a person only when it is printed in their own card on the page.
+- Contacts are sent purchasing first. A named MD/GM without their own email is still kept, so sales can ask for them.
+- Reads Leadership, Board, Directors, Impressum and purchasing-department pages too.
+- Leads page: department tags, filters "Has purchasing contact" and "Has MD/GM name", +5 score for a purchasing contact.
+- Item 6 (guessing personal emails) was **not** built: guessed emails bounce.
+
+**Official lists and PDFs:**
+- Split per company even when the PDF lost its blank lines. The list owner's contacts (embassy email, a phone printed
+  on every page) are left out.
+- With AI on, the AI says which lines belong to which company (line numbers and the name only). Its answer is checked;
+  contacts are always read by rules. With AI off (the server default) the improved rules do it.
+
+**New source: news and buy-request feeds** (RSS / Atom: buy-lead sites, tender portals and news sites with a feed). Google Alerts feeds can't be used: google.com/robots.txt closes `/alerts/` to programs, and the agent follows robots.txt.
+Only items that mention a wanted product and ask to buy, or are tenders, become leads.
+
+**Fixes:** no lost leads in long website outages; one refused lead no longer blocks a batch; malformed website
+addresses no longer crash a company; pop-ups for buy requests from known companies and for approvals from Review;
+Windows batch pop-ups sound again; Android pop-ups (service worker); duplicate check ~5× faster (179 → 33 ms per lead
+at 20,000 companies); search ignores accents and Turkish İ/ı (K4); CSV date really UTC.
+
+**Still open:** the browser-fallback findings from the 0.2 review (it stays off on the server); trade-fair and
+tender readers for sites without feeds; UN Comtrade.
+
+**Tests:** 137 agent, 30 backend, 28 browser. All pass.
+
+**Review fixes (same day, before deploy).** A code review of the branch found these, all fixed with tests:
+- People: headings, places and products ("Sales Office: New York", "Premium Basmati Rice") were read as people; now a
+  real job title is needed. Emails go to a person only when built from whole parts of their name (Mark no longer
+  gets marketing@), and shared mailboxes (quality@, hr@ …) never go to one person.
+- Lists: a description line ("General Trading of rice and spices") no longer takes a company's contacts; address
+  numbers are not a phone; the first company after an embassy header is kept; with AI splitting, the contact lines
+  under a name-only answer stay with that company.
+- Feeds: the item's own page is the evidence link (not its comments feed); relative links work; "Tender coconut
+  water" is not a tender. Google Alerts can't be used (google.com/robots.txt), so the form no longer suggests it.
+- Alerts: a lead saved late in a slow batch is no longer missed (the check reads 2 minutes back); the alert index is
+  added to existing databases; turning alerts off and on doesn't pop up the backlog.
+- Outbox: a lead that keeps making the website fail (5xx) is set aside after 20 rounds instead of blocking all.
+- Leads page: new look (tab counts, filter chips, status pills, phone cards); a guessed info@ is listed last.
+
+### 21 Dec 2026: version 0.4.0, free AI models with automatic switching (branch `leads-v0.4-free-ai-models`)
+- The agent can use several AI models in order: free hosted Gemini, Groq, Mistral and OpenRouter, then the local
+  Ollama. Each is on when its key is set in `.env` (DEPLOY.md, "Free AI models"). No server memory needed.
+- A model at its limit (429) is rested (1 min, doubling; 1 h for a daily quota; or as long as the service says) and
+  the next one answers. A wrong key or model name rests it 6 h and says so in the log and Runs. 3 failures or
+  unusable answers in a row rest it 2 min (doubling). Each model is kept under its own requests-per-minute.
+- If no model can answer, the rules are used, as with the AI off.
+- Runs page: one line per run says which models answered, which were at their limit, and how often rules were used.
+- Default model names (changeable in `.env`): `gemini-flash-latest`, `openai/gpt-oss-20b` (Groq),
+  `mistral-small-latest`, `meta-llama/llama-3.3-70b-instruct:free` (OpenRouter). Free lists change often; check them
+  when signing up.
+- Qwen and Chinese models added the same day: Qwen on Groq; Zhipu GLM Flash (free); Alibaba Model Studio Qwen (free
+  quota for new accounts, then paid); SiliconFlow Qwen (free on the China site); free Qwen and GLM on OpenRouter; several
+  local Qwen models in Ollama. A service can have several models, tried in order: a busy model passes to the next one;
+  a used-up daily quota or a wrong key rests the whole service.
+- Tests: 18 new (179 agent tests pass).
+
+**Trade fairs and LinkedIn (same day):**
+- New source **Trade fair exhibitors** with a choice of fairs per task: **Anuga** and **ISM** (Koelnmesse, Cologne; ISM
+  2027 is 31 Jan – 3 Feb) and **SIAL Paris** (2026 exhibitors). Checked first: robots.txt of all three allows it.
+  - Anuga / ISM: the catalogue's own keyword search, once per product name and once per buyer word (importer,
+    distributor, wholesale). Other countries are left out from the list itself; each exhibitor page gives email,
+    phone, website, address, distribution channels.
+  - SIAL: its sitemaps (its search pages are closed by robots.txt). Product names that match the task lead to their
+    exhibitor (matched by address, so most product pages are never opened: wafers 143 → 35 exhibitors), plus
+    exhibitors with import/distribution/trading in their name. Exhibitor page gives website, address, activity
+    fields; contacts come from the company's own website.
+  - 60 pages per run (`AGENT_FAIR_PAGES_PER_RUN`), 5 s apart; pages kept 30 days, failed ones retried after a day,
+    so each run reads new exhibitors. Runs page says what matched, what was kept and what waits for the next run.
+  - Leads: "Exhibitor at Anuga 2025 (Cologne) · Hall … · …" and +5 "trade fair exhibitor: Anuga". Most exhibitors
+    are manufacturers: left out as competitors unless the task asks for brands or manufacturers.
+  - Live check (21 Dec): ISM + SIAL wafers for UAE and Anuga instant coffee for India read correctly; one real lead
+    with 2 emails, 2 phones and website.
+  - **Gulfood not built:** its 2027 exhibitor list (exhibitors.gulfood.com) shows "No Records Found" and its page
+    loader fails with a server error, so there is nothing to read yet. Retry when the list works (before the fair),
+    or use its exhibitor PDF in a Directory pages task.
+- **Find on LinkedIn** on every lead: LinkedIn people-search links (Purchasing, Import, MD/GM, Key account, everyone)
+  and the company page, opened in the salesperson's own browser and account. The agent never opens LinkedIn (its
+  terms forbid automated access; linkedin.com stays on the block list).
+- Tests: 8 new agent, 3 new backend, 2 new browser. All pass: 187 agent, 36 backend, 32 browser.
+
 ## 4. How the agent works today (short)
 
 - **Runs all the time.** Every 60 seconds it checks whether any search task is due.
@@ -214,7 +319,9 @@ Goal: find **Purchasing / Procurement** department contacts, and **Managing Dire
 - [ ] **Fill the Block list** with existing customers and competitors.
 - [ ] **Active demand sources:** news / Google Alerts RSS ("looking for wafer supplier"), public buy-lead pages.
 - [ ] **Tenders:** UNGM, WFP, EU TED.
-- [ ] **Trade fair exhibitor readers:** Gulfood, ISM, SIAL, Anuga, Aahar, Fancy Food.
+- [x] **Trade fair exhibitor readers:** Anuga, ISM, SIAL Paris (21 Dec 2026).
+- [ ] **More fairs:** Gulfood (its list is broken on its site for now), Aahar, Fancy Food, Saudi Food Show.
+- [ ] **Pre-fair alert:** matching exhibitors about 4 weeks before a fair, so sales can book meetings.
 - [ ] **UN Comtrade:** suggest the top importing countries for each product (HS 1905, 1806, 1704, 2101, 1901).
 - [ ] **Deep email check (Reacher):** needs outbound port 25, which shared hosting often blocks.
 - [x] **Read websites built with JavaScript** (Playwright). Done 9 Dec 2026.
@@ -288,6 +395,7 @@ Ordered roughly by value for KJS. **Prices are rough and change often. Check the
 | 1 Dec 2026 | First prototype (reference only, replaced) |
 | 3 Dec 2026 | Architecture written; version 0.1 built (agent, backend, frontend) |
 | 4–7 Dec 2026 | Reworked for the `kjs-prod` server; deployment guide, backups; code pushed to GitHub |
+| 17 Dec 2026 | Version 0.3.0: better contacts (departments, named people, purchasing first), official lists/PDFs split per company, news and buy-request feeds, fixes (outbox, alerts, Android, duplicate speed, search, CSV time, malformed port) |
 | 10 Dec 2026 | PR #2 opened for 0.2.1 |
 | 10 Dec 2026 | Version 0.2.1: junk filter, more search engines, rotating searches, "why" in Runs, version badge, Wikidata fix, contacts for map shops; map ban detection; stress-test commits brought onto the branch |
 | 10 Dec 2026 | Server checked: leads arriving but few (same searches, blocked engines, no cities, Wikidata 500); office PC banned by overpass-api.de |

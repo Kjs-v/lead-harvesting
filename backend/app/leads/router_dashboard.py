@@ -8,11 +8,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from . import service
+from . import fair_contacts, portal, scoring, service
+from .normalize import fold
 from .auth import StaffUser, require_manager, require_staff
 from .db import get_db
 from .models import Activity, AgentStatus, BlockEntry, Company, Contact, Evidence, SearchTask, TaskRun
-from .schemas import (ActivityIn, BlockIn, BlockOut, CompanyDetail, CompanyPage, LeadPatch, RunOut, TaskIn, TaskOut)
+from .schemas import (ActivityIn, AlertPage, BlockIn, BlockOut, CompanyDetail, CompanyPage, FairContactsIn, LeadPatch,
+                      PortalSendIn, RunOut, TaskIn, TaskOut)
 
 router = APIRouter(prefix="/api/leads", tags=["leads"])
 
@@ -25,7 +27,8 @@ def _visible(q, user: StaffUser):
 
 
 def _filtered(user: StaffUser, category, status, country, unit, product, buyer_type, min_score, verified_only,
-              in_review, assigned_to, task_id, q, follow_up_due, found_from=None, found_to=None):
+              in_review, assigned_to, task_id, q, follow_up_due, found_from=None, found_to=None,
+              has_purchasing=False, has_management=False):
     s = _visible(select(Company), user)
     if category:
         s = s.where(Company.category == category)
@@ -47,6 +50,14 @@ def _filtered(user: StaffUser, category, status, country, unit, product, buyer_t
     if verified_only:
         s = s.where(Company.id.in_(select(Contact.company_id).where(or_(
             Contact.email_badge.in_(["verified", "likely"]), Contact.phone_badge.in_(["verified", "likely"])))))
+    live = Contact.dead_reason.is_(None)
+    if has_purchasing:  # a purchasing email or phone sales can use (not a dead or guessed one)
+        s = s.where(Company.id.in_(select(Contact.company_id).where(live, Contact.department == "purchasing", or_(
+            Contact.email_badge.in_(["verified", "likely", "unconfirmed"]),
+            Contact.phone_badge.in_(["verified", "likely", "unconfirmed"])))))
+    if has_management:  # the name of an MD, CEO, GM or owner, with or without their own email / phone
+        s = s.where(Company.id.in_(select(Contact.company_id).where(live, Contact.department == "management",
+                                                                    Contact.name.is_not(None))))
     if task_id:
         s = s.where(Company.id.in_(select(Evidence.company_id).where(Evidence.task_id == task_id)))
     if follow_up_due:
@@ -60,6 +71,7 @@ def _filtered(user: StaffUser, category, status, country, unit, product, buyer_t
     if q:
         like = f"%{q.lower()}%"
         s = s.where(or_(func.lower(Company.name).like(like), func.lower(Company.domain).like(like), func.lower(Company.city).like(like),
+                        Company.search_text.like(f"%{fold(q)}%"),  # "istanbul" finds "İstanbul" on any database
                         Company.id.in_(select(Contact.company_id).where(or_(func.lower(Contact.email).like(like), Contact.phone_e164.like(like)))),
                         Company.id.in_(select(Evidence.company_id).where(func.lower(Evidence.requirement).like(like)))))
     return s
@@ -72,10 +84,12 @@ def _filters(
     verified_only: bool = False, in_review: bool = False, assigned_to: str | None = None, task_id: int | None = None,
     q: str | None = Query(None, max_length=200), follow_up_due: bool = False,
     found_from: datetime | None = None, found_to: datetime | None = None,
+    has_purchasing: bool = False, has_management: bool = False,
 ):
     return dict(category=category, status=status, country=country, unit=unit, product=product, buyer_type=buyer_type,
                 min_score=min_score, verified_only=verified_only, in_review=in_review, assigned_to=assigned_to,
-                task_id=task_id, q=q, follow_up_due=follow_up_due, found_from=found_from, found_to=found_to)
+                task_id=task_id, q=q, follow_up_due=follow_up_due, found_from=found_from, found_to=found_to,
+                has_purchasing=has_purchasing, has_management=has_management)
 
 
 def _get(db: Session, user: StaffUser, company_id: int) -> Company:
@@ -98,6 +112,35 @@ def list_leads(f: dict = Depends(_filters), sort: Literal["score", "newest", "fo
     return {"total": total, "items": items}
 
 
+def _utc(d: datetime) -> datetime:
+    """PostgreSQL gives times in the connection's time zone and SQLite gives them without one (already UTC)."""
+    return d.astimezone(timezone.utc) if d.tzinfo else d
+
+
+ALERT_LAG = timedelta(minutes=2)
+
+
+@router.get("/alerts", response_model=AlertPage)
+def alerts(since: datetime | None = None, db: Session = Depends(get_db), user: StaffUser = Depends(require_staff)):
+    """Hot leads that became worth a pop-up after `since` (server time), oldest first. Without `since`: none, only
+    the point to start from. Ask again with since = the last item's alert_at while `more` is true, else with
+    since = `now`.
+
+    `now` is ALERT_LAG behind the clock: alert_at is the time a lead was processed, but the row is only visible once
+    its whole batch is saved, which can be later. Reading a little back means such a lead is still found next time;
+    the page skips alerts it has already shown (lead id + alert_at), so the overlap is harmless."""
+    clock = datetime.now(timezone.utc)
+    if since is None:  # the page just opened: nothing from before this moment pops up
+        return {"now": clock, "items": [], "more": False}
+    since = since.astimezone(timezone.utc) if since.tzinfo else since.replace(tzinfo=timezone.utc)
+    now = max(clock - ALERT_LAG, since)  # never back past where the page started (or already read)
+    limit = 200
+    items = db.scalars(_visible(select(Company), user).where(Company.alert_at > since, Company.alert_at <= clock,
+                                                             Company.in_review.is_(False))
+                       .options(selectinload(Company.contacts)).order_by(Company.alert_at, Company.id).limit(limit + 1)).all()
+    return {"now": now, "items": items[:limit], "more": len(items) > limit}
+
+
 @router.get("/export.csv")
 def export_csv(f: dict = Depends(_filters), db: Session = Depends(get_db), user: StaffUser = Depends(require_staff)):
     def cell(v) -> str:
@@ -109,18 +152,19 @@ def export_csv(f: dict = Depends(_filters), db: Session = Depends(get_db), user:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["Company", "Category", "Score", "Status", "Buyer type", "Country", "City", "Website", "Products", "Units",
-                "Contact names", "Emails", "Phones", "WhatsApp", "Requirement", "Found on", "Assigned to", "Date found (UTC)"])
+                "Contact names", "Departments", "Emails", "Phones", "WhatsApp", "Requirement", "Found on", "Assigned to", "Date found (UTC)"])
     for c in rows:
         live = [x for x in c.contacts if x.dead_reason is None]
         w.writerow([cell(v) for v in [
             c.name, c.category, c.score, c.status, c.buyer_type, c.country, c.city, c.website, ", ".join(c.products), ", ".join(c.units),
             "; ".join(f"{x.name} ({x.role})" if x.role else x.name for x in live if x.name),
+            "; ".join(f"{x.email or x.phone_e164} [{x.department}]" for x in live if x.department and (x.email or x.phone_e164)),
             "; ".join(f"{x.email} [{x.email_badge}]" for x in live if x.email),
             "; ".join(f"{x.phone_e164} [{x.phone_badge}]" for x in live if x.phone_e164),
             "; ".join(x.phone_e164 for x in live if x.whatsapp and x.phone_e164),
             " | ".join(e.requirement for e in c.evidence if e.requirement)[:1000],
             " ".join(e.url for e in c.evidence if e.url)[:1000], c.assigned_to,
-            c.created_at.strftime("%Y-%m-%d %H:%M") if c.created_at else ""]])
+            _utc(c.created_at).strftime("%Y-%m-%d %H:%M") if c.created_at else ""]])
     return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="leads.csv"'})
 
@@ -130,7 +174,48 @@ def get_lead(company_id: int, db: Session = Depends(get_db), user: StaffUser = D
     c = _get(db, user, company_id)
     c.activities = db.scalars(select(Activity).where(Activity.company_id == c.id)
                               .order_by(Activity.created_at.desc(), Activity.id.desc()).limit(200)).all()
+    c.portal = portal.state_of(db, [c.id]).get(c.id)
     return c
+
+
+# ---------- Fair contacts (badge scans, business cards; fair_contacts.py) ----------
+@router.post("/fair-contacts")
+def import_fair_contacts(body: FairContactsIn, db: Session = Depends(get_db), user: StaffUser = Depends(require_manager)):
+    """People met at a fair who agreed to be contacted. Rows without consent are refused, never stored."""
+    try:
+        return fair_contacts.import_rows(db, fair=body.fair, method=body.method, text=body.csv, user_id=user.id)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+# ---------- Send to portal (kjs-global-site buyer records; portal.py) ----------
+@router.post("/portal/send")
+def send_to_portal(body: PortalSendIn, db: Session = Depends(get_db), user: StaffUser = Depends(require_staff)):
+    """Queue the leads for the portal and try to deliver them now. A lead the portal can't take yet stays waiting
+    and is tried again in the background. Answer: {"on", "results": {id: {"status", "reason"}}}."""
+    ids = list(dict.fromkeys(body.company_ids))
+    companies = db.scalars(_visible(select(Company).where(Company.id.in_(ids)), user)
+                           .options(selectinload(Company.contacts))).all()
+    found = {c.id for c in companies}
+    results = {i: {"status": "not_sent", "reason": "lead not found"} for i in ids if i not in found}
+    results |= portal.queue(db, list(companies), user.id)
+    if portal.settings.portal_on:
+        portal.deliver_due(db)
+        for i, st in portal.state_of(db, list(found)).items():
+            results[i] = {"status": st["status"], "reason": st["reason"]}
+    return {"on": portal.settings.portal_on, "results": results}
+
+
+@router.get("/portal/state")
+def portal_state(ids: str = Query(..., max_length=2000), db: Session = Depends(get_db),
+                 user: StaffUser = Depends(require_staff)):
+    """{id: {"status", "reason", "sent_at"}} for the listed lead ids (comma-separated) that were ever sent."""
+    try:
+        wanted = [int(x) for x in ids.split(",") if x.strip()][:200]
+    except ValueError:
+        raise HTTPException(422, "ids must be numbers separated by commas") from None
+    visible = set(db.scalars(_visible(select(Company.id).where(Company.id.in_(wanted)), user)).all())
+    return {"on": portal.settings.portal_on, "items": portal.state_of(db, sorted(visible))}
 
 
 @router.patch("/{company_id:int}", response_model=CompanyDetail)
@@ -141,8 +226,11 @@ def update_lead(company_id: int, body: LeadPatch, db: Session = Depends(get_db),
         raise HTTPException(403, "Only managers can assign leads to others")
     if data.get("status") and data["status"] != c.status:
         db.add(Activity(company_id=c.id, user_id=user.id, type="status", body=f"{c.status} → {data['status']}"))
+    released = data.get("in_review") is False and c.in_review
     for k, v in data.items():
         setattr(c, k, v)
+    if released and scoring.is_hot(c):  # out of Review while hot: sales hear about it now
+        c.alert_at = datetime.now(timezone.utc)
     db.commit()
     return get_lead(company_id, db, user)
 
@@ -183,6 +271,8 @@ def review_decision(company_id: int, approve: bool, db: Session = Depends(get_db
     if approve:
         c.in_review = False
         c.possible_duplicate_of = None
+        if scoring.is_hot(c):  # held back in Review until now: sales hear about it at approval
+            c.alert_at = datetime.now(timezone.utc)
     else:
         service.delete_company(db, c, reason="rejected")
     db.commit()
@@ -238,6 +328,7 @@ def list_tasks(db: Session = Depends(get_db), user: StaffUser = Depends(require_
 def create_task(body: TaskIn, db: Session = Depends(get_db), user: StaffUser = Depends(require_manager)):
     data = body.model_dump()
     data["directory_urls"] = [str(u) for u in body.directory_urls]
+    data["feed_urls"] = [str(u) for u in body.feed_urls]
     t = SearchTask(**data, created_by=user.id, next_run_at=datetime.now(timezone.utc))
     db.add(t)
     db.commit()
@@ -256,6 +347,7 @@ def update_task(task_id: int, body: TaskIn, db: Session = Depends(get_db), user:
     t = _task(db, task_id)
     data = body.model_dump()
     data["directory_urls"] = [str(u) for u in body.directory_urls]
+    data["feed_urls"] = [str(u) for u in body.feed_urls]
     for k, v in data.items():
         setattr(t, k, v)
     db.commit()

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import type { Run, Task } from "./types";
-import { BUYER_TYPES, SOURCES } from "./types";
+import { BUYER_TYPES, FAIRS, SOURCES } from "./types";
 import { Empty, ErrorBox, errMsg, fmtDate, fromList, toList } from "./ui";
+import { FAIR_MARKETS, fromFair } from "./fairMarkets";
 
 /** Text box for a list. Shows exactly what was typed (commas, spaces, new lines) and passes the parsed list up. */
 function ListInput({ value, onChange, multiline, ...rest }: {
@@ -18,15 +19,16 @@ function ListInput({ value, onChange, multiline, ...rest }: {
 
 const EMPTY: Task = {
   name: "", products: [], units: [], locations: [], countries: [], buyer_types: [], languages: ["en"], keywords: [],
-  exclude_keywords: [], sources: ["osm", "wikidata"], directory_urls: [], schedule_minutes: 1440, keep_rule: "all",
+  exclude_keywords: [], sources: ["osm", "wikidata"], directory_urls: [], feed_urls: [], fairs: [], schedule_minutes: 1440, keep_rule: "all",
   keep_min_score: 70, min_score: 40, max_companies_per_run: 30, enabled: true,
 };
 
 function TaskForm({ initial, onSaved, onCancel }: { initial: Task; onSaved: () => void; onCancel: () => void }) {
-  const [t, setT] = useState<Task>(initial);
+  const [t, setT] = useState<Task>({ ...initial, fairs: initial.fairs || [] });
   const [error, setError] = useState<string | null>(null);
+  const [filled, setFilled] = useState(0); // bumps when a fair fills the form, so the list boxes show the new values
   const set = (p: Partial<Task>) => setT((x) => ({ ...x, ...p }));
-  const toggle = (key: "sources" | "buyer_types" | "units", v: string) =>
+  const toggle = (key: "sources" | "buyer_types" | "units" | "fairs", v: string) =>
     set({ [key]: (t[key] as string[]).includes(v) ? (t[key] as string[]).filter((x) => x !== v) : [...(t[key] as string[]), v] } as Partial<Task>);
 
   async function save(e: React.FormEvent) {
@@ -46,14 +48,27 @@ function TaskForm({ initial, onSaved, onCancel }: { initial: Task; onSaved: () =
     <form className="ld-card ld-form" onSubmit={save}>
       <h3>{t.id ? "Edit search task" : "New search task"}</h3>
       <ErrorBox error={error} />
+      {!t.id && (
+        <label>Start from a fair (optional)
+          <select value="" onChange={(e) => {
+            const m = FAIR_MARKETS.find((x) => x.id === e.target.value);
+            if (m) { set(fromFair(m)); setFilled((n) => n + 1); }
+          }}>
+            <option value="">Pick a fair to fill in its markets…</option>
+            {FAIR_MARKETS.map((m) => <option key={m.id} value={m.id}>{m.label} ({m.when})</option>)}
+          </select>
+          <span className="ld-muted">Finds importers, distributors and supermarket chains in the countries around the fair: the kind of buyers who
+            visit it. Fairs never publish their visitors, so the agent looks for these companies on the open web. Add your products below.</span>
+        </label>
+      )}
       <label>Name<input required value={t.name} onChange={(e) => set({ name: e.target.value })} placeholder="Wafer importers – West Africa" /></label>
       <label>Products (comma separated)<ListInput value={t.products} onChange={(v) => set({ products: v })} placeholder="wafers, biscuits, chocolate" /></label>
-      <label>Countries (2-letter codes)<ListInput value={t.countries} onChange={(v) => set({ countries: v })} placeholder="NG, GH, CI, KE" /></label>
+      <label>Countries (2-letter codes)<ListInput key={`countries-${filled}`} value={t.countries} onChange={(v) => set({ countries: v })} placeholder="NG, GH, CI, KE" /></label>
       {/* One city per line: "Lagos, Nigeria" is one place, so commas can't separate cities. */}
       <label>Cities for map search (one per line)
         <ListInput multiline rows={3} value={t.locations} onChange={(v) => set({ locations: v })} placeholder={"Lagos, Nigeria\nKano, Nigeria"} />
       </label>
-      <label>Search languages<ListInput value={t.languages} onChange={(v) => set({ languages: v })} placeholder="en, fr, ar" /></label>
+      <label>Search languages<ListInput key={`languages-${filled}`} value={t.languages} onChange={(v) => set({ languages: v })} placeholder="en, fr, ar" /></label>
       <fieldset><legend>Unit</legend>
         {["unit1", "unit2"].map((u) => <label key={u} className="ld-check"><input type="checkbox" checked={t.units.includes(u as "unit1")} onChange={() => toggle("units", u)} /> {u === "unit1" ? "Unit 1 (stick packs, coffee, beverages)" : "Unit 2 (biscuits, wafers, chocolate, cakes)"}</label>)}
       </fieldset>
@@ -67,6 +82,18 @@ function TaskForm({ initial, onSaved, onCancel }: { initial: Task; onSaved: () =
         <label>Directory page URLs (one per line)
           <ListInput multiline rows={3} value={t.directory_urls} onChange={(v) => set({ directory_urls: v })} placeholder="https://… list of importers (HTML or PDF)" />
         </label>
+      )}
+      {t.sources.includes("news_feeds") && (
+        <label>Feed links, RSS or Atom (one per line)
+          <ListInput multiline rows={3} value={t.feed_urls} onChange={(v) => set({ feed_urls: v })} placeholder="RSS / Atom feed of a tender portal, buy-lead site or trade news site (not Google Alerts: Google closes it to programs)" />
+          <span className="ld-muted">Only items that mention the products above and ask to buy, or are tenders, become leads.</span>
+        </label>
+      )}
+      {t.sources.includes("trade_fairs") && (
+        <fieldset><legend>Trade fairs</legend>
+          {FAIRS.map((f) => <label key={f.id} className="ld-check"><input type="checkbox" checked={(t.fairs || []).includes(f.id)} onChange={() => toggle("fairs", f.id)} /> {f.label}</label>)}
+          <span className="ld-muted">The agent reads each fair's exhibitor list for the products above (and importers, distributors), in the countries above. Most exhibitors are manufacturers: those are left out as competitors unless the task asks for brands or manufacturers.</span>
+        </fieldset>
       )}
       <label>Must mention (optional keywords)<ListInput value={t.keywords} onChange={(v) => set({ keywords: v })} /></label>
       <label>Exclude words<ListInput value={t.exclude_keywords} onChange={(v) => set({ exclude_keywords: v })} placeholder="job, vacancy, recipe" /></label>

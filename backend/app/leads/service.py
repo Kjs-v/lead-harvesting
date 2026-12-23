@@ -1,18 +1,32 @@
 """Core lead logic: ingest from the agent, duplicate detection and merge, scoring, deletion."""
 from datetime import datetime, timezone
 
-from rapidfuzz import fuzz
+from rapidfuzz import fuzz, process
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from . import scoring
 from .config import settings
 from .models import BlockEntry, Company, Contact, Evidence, SearchTask, Suppression
-from .normalize import normalize_domain, normalize_email, normalize_name, phone_e164, suppression_hash
+from .normalize import fold, normalize_domain, normalize_email, normalize_name, phone_e164, suppression_hash
 from .schemas import LeadIn
 
 BADGE_RANK = {"dead": 0, "guessed": 1, "unconfirmed": 2, "likely": 3, "verified": 4}
 FUZZY_THRESHOLD = 92
+
+
+def _same_contact(existing: list[Contact], c, email: str | None, phone: str | None) -> Contact | None:
+    """The stored contact this incoming one is: same email or phone; otherwise the same person's name, so a
+    name-only contact ("MD: Jane Doe") and a later email for Jane become one row, not two."""
+    by_value = next((x for x in existing if (email and x.email == email) or (phone and x.phone_e164 == phone)), None)
+    if by_value or not (c.name and c.name.strip()):
+        return by_value
+    name = c.name.strip().lower()
+    same_name = [x for x in existing if (x.name or "").strip().lower() == name]
+    if not (email or phone):
+        return same_name[0] if same_name else None
+    # A new email or phone may fill a name-only row, but never overwrite another email or phone of that person.
+    return next((x for x in same_name if not x.email and not x.phone_e164), None)
 
 
 def _best(a: str | None, b: str | None) -> str | None:
@@ -68,9 +82,14 @@ def _find_existing(db: Session, domain, emails, phones, norm_name, country) -> t
         if c and not (c.domain and domain and c.domain != domain):
             return c, None
         if country:
-            for cand in db.scalars(select(Company).where(Company.country == country).limit(5000)):
-                if cand.normalized_name and fuzz.token_sort_ratio(cand.normalized_name, norm_name) >= FUZZY_THRESHOLD:
-                    return None, cand
+            # Only id and name of up to 5000 companies in the country, compared in one fast call (rapidfuzz's C code).
+            # Loading full rows and comparing in a Python loop made each saved lead slower as the database grew.
+            rows = db.execute(select(Company.id, Company.normalized_name).where(
+                Company.country == country, Company.normalized_name != "").limit(5000)).all()
+            best = process.extractOne(norm_name, {cid: name for cid, name in rows if name},
+                                      scorer=fuzz.token_sort_ratio, score_cutoff=FUZZY_THRESHOLD)
+            if best:
+                return None, db.get(Company, best[2])
     return None, None
 
 
@@ -98,7 +117,8 @@ def ingest(db: Session, item: LeadIn) -> str:
     for c in item.contacts:
         email = normalize_email(c.email)
         phone = phone_e164(c.phone, item.country)
-        if email or phone:
+        # A named person with a job title is kept even without email or phone ("MD: Jane Doe" = whom to ask for).
+        if email or phone or (c.name and c.name.strip() and c.role):
             contacts_in.append((c, email, phone))
     emails = [e for _, e, _ in contacts_in if e]
     phones = [p for _, _, p in contacts_in if p]
@@ -130,6 +150,7 @@ def ingest(db: Session, item: LeadIn) -> str:
             setattr(company, attr, val)
     if domain and not company.domain:
         company.domain = domain
+    company.search_text = fold(f"{company.name} {company.city or ''}")[:700]
     company.products = sorted({*company.products, *[p.lower() for p in item.products]})[:30]
     company.units = sorted({*company.units, *item.units})
     company.social_links = {**item.social_links, **company.social_links}
@@ -137,7 +158,7 @@ def ingest(db: Session, item: LeadIn) -> str:
     now = datetime.now(timezone.utc)
     existing = list(company.contacts)
     for c, email, phone in contacts_in:
-        match = next((x for x in existing if (email and x.email == email) or (phone and x.phone_e164 == phone)), None)
+        match = _same_contact(existing, c, email, phone)
         if match:
             match.seen_count += 1
             if email and match.dead_reason is None:
@@ -145,18 +166,22 @@ def ingest(db: Session, item: LeadIn) -> str:
             if phone and match.dead_reason is None:
                 match.phone_badge = _best(match.phone_badge, c.phone_badge)
                 match.whatsapp = match.whatsapp or c.whatsapp
+                match.phone_type = match.phone_type or c.phone_type
             match.name = match.name or c.name
             match.role = match.role or c.role
+            match.department = match.department or c.department
             match.email = match.email or email
             match.phone_e164 = match.phone_e164 or phone
             match.last_verified_at = now
         else:
-            new = Contact(company=company, name=c.name, role=c.role, email=email, email_badge=c.email_badge if email else None,
+            new = Contact(company=company, name=c.name, role=c.role, department=c.department, email=email,
+                          email_badge=c.email_badge if email else None,
                           phone_e164=phone, phone_type=c.phone_type, phone_badge=c.phone_badge if phone else None,
                           whatsapp=c.whatsapp, last_verified_at=now)
             db.add(new)
             existing.append(new)
 
+    was_hot = not created and not company.in_review and scoring.is_hot(company)
     db.add(Evidence(company=company, task_id=item.task_id, source=item.source, kind=item.kind, url=item.evidence_url,
                     snippet=item.snippet, requirement=item.requirement, external_key=item.external_key, found_at=now))
     db.flush()
@@ -177,6 +202,9 @@ def ingest(db: Session, item: LeadIn) -> str:
             company.score_reasons = [*company.score_reasons,
                                      f"review: buyer type '{(company.buyer_type or 'unknown').replace('_', ' ')}' "
                                      f"is not one this task asked for ({', '.join(sorted(wanted)).replace('_', ' ')})"]
+    # Pop-up for sales: a lead that just became hot, or any new buy request / tender, also from a company we know.
+    if not company.in_review and scoring.is_hot(company) and (not was_hot or item.kind in ("active_demand", "tender")):
+        company.alert_at = now
     return "added" if created else "merged"
 
 

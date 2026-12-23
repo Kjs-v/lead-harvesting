@@ -12,6 +12,8 @@ import time
 from collections import Counter
 from dataclasses import asdict
 
+import httpx
+
 from .browser import Renderer
 from .client import WebsiteClient
 from .config import VERSION, AgentConfig
@@ -29,7 +31,7 @@ class Context:
         self.cfg = cfg
         self.fetcher = Fetcher(cfg)
         self.verifier = Verifier()
-        self.ai = AI(cfg.ollama_url, cfg.ollama_model)
+        self.ai = AI(cfg.ollama_url, cfg.ollama_model, providers=cfg.ai_providers())
         self.store = store or Store(cfg.store_path)
         self.renderer = Renderer(self.fetcher, cfg.timeout_seconds, cfg.max_page_bytes) if cfg.browser else None
 
@@ -43,19 +45,63 @@ class Context:
         await self.ai.client.aclose()
 
 
+# The website answered "this request is wrong": sending the same lead again will fail the same way.
+REFUSED = {400, 413, 422}
+SERVER_FAIL_LIMIT = 20  # a lead that makes the website fail this often, while other leads go through, is set aside
+
+
+def _refused(e: Exception) -> bool:
+    return isinstance(e, httpx.HTTPStatusError) and e.response.status_code in REFUSED
+
+
+def _server_failed(e: Exception) -> bool:
+    """The website answered but failed (5xx, or a reply that is not JSON, such as a proxy error page). It may be
+    down, or one lead in the batch may be breaking it: sending one by one tells which."""
+    return (isinstance(e, httpx.HTTPStatusError) and e.response.status_code >= 500) or isinstance(e, ValueError)
+
+
 async def flush_outbox(ctx: Context, site: WebsiteClient) -> tuple[dict[str, str], bool]:
-    """Send everything waiting in the outbox. Returns (results per lead, whether the website could be reached)."""
+    """Send everything waiting in the outbox. Returns (results per lead, whether the website could be reached).
+    Website down or busy: every lead stays in the outbox, however long it takes. Website refuses a batch: the leads
+    are sent one by one, so one bad lead can't hold back the others, and only the refused one is set aside.
+    Website fails (5xx) on a batch: also one by one. A lead that fails while others go through is counted, and set
+    aside after SERVER_FAIL_LIMIT such rounds; if none goes through, the website is down and nothing is counted."""
     results: dict[str, str] = {}
-    while batch := ctx.store.outbox_take(50):
-        ids = [i for i, _ in batch]
+    after = 0  # leads that failed in this round stay for the next round; read on past them
+    while batch := ctx.store.outbox_take(50, after):
+        after = batch[-1][0]
         try:
-            res = await site.send_leads([p for _, p in batch])
+            results.update(await site.send_leads([p for _, p in batch]))
+            ctx.store.outbox_done([i for i, _ in batch])
+            continue
         except Exception as e:
-            ctx.store.outbox_failed(ids)
-            log.warning("Could not send leads to the website (%s); will retry", type(e).__name__)
+            if not (_refused(e) or _server_failed(e)):
+                log.warning("Could not send leads to the website (%s); will retry", type(e).__name__)
+                return results, False
+        failed: list[tuple[int, dict]] = []
+        went_through = 0
+        for i, payload in batch:
+            try:
+                results.update(await site.send_leads([payload]))
+                ctx.store.outbox_done([i])
+                went_through += 1
+            except Exception as e:
+                if _refused(e):
+                    ctx.store.outbox_set_aside([i])
+                    results[payload.get("external_key", "")] = f"error: refused ({e.response.status_code})"
+                    log.warning("The website refused lead %s (%s); set aside", payload.get("name"), e.response.status_code)
+                elif _server_failed(e):
+                    failed.append((i, payload))
+                else:
+                    log.warning("Could not send leads to the website (%s); will retry", type(e).__name__)
+                    return results, False
+        if failed and not went_through:
+            log.warning("The website is failing (server error); will retry")
             return results, False
-        ctx.store.outbox_done(ids)
-        results.update(res)
+        for i in ctx.store.outbox_failed([i for i, _ in failed], SERVER_FAIL_LIMIT):
+            payload = dict(failed)[i]
+            results[payload.get("external_key", "")] = "error: website kept failing on this lead"
+            log.warning("The website kept failing on lead %s; set aside", payload.get("name"))
     return results, True
 
 
@@ -112,11 +158,11 @@ async def serve(cfg: AgentConfig) -> None:
     ctx = Context(cfg)
     site = WebsiteClient(cfg.website_url, cfg.agent_secret)
     log.info("Agent %s started. Website: %s. Web search: %s. AI: %s. Browser: %s", VERSION, cfg.website_url,
-             "on" if cfg.searxng_url else "off", "on" if cfg.ollama_url else "off (rules only)", "on" if cfg.browser else "off")
+             "on" if cfg.searxng_url else "off", " > ".join(ctx.ai.names) or "off (rules only)", "on" if cfg.browser else "off")
     while True:
         try:
-            await site.heartbeat(VERSION, {"outbox": ctx.store.outbox_size(), "fetch": ctx.fetcher.stats,
-                                           "web_search": bool(cfg.searxng_url), "ai": bool(cfg.ollama_url),
+            await site.heartbeat(VERSION, {"outbox": ctx.store.outbox_size(), "outbox_refused": ctx.store.outbox_refused(), "fetch": ctx.fetcher.stats,
+                                           "web_search": bool(cfg.searxng_url), "ai": ctx.ai.available, "ai_models": ctx.ai.names,
                                            "browser": bool(ctx.renderer and not ctx.renderer.disabled_reason)})
             await flush_outbox(ctx, site)
             claimed = await site.claim_tasks()
